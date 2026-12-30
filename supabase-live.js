@@ -40,6 +40,7 @@ if (!configured) {
   let otherMarkers = new Map(), gameOptions = { ...DEFAULT_OPTIONS }, mapTool = null, searchResults = [];
   let lastSetupZoneKey = "", lastGameZoneKey = "";
   let settingsDirty = false, lastPositionSentAt = 0, lastPositionFetchAt = 0, positionFetchBusy = false;
+  let shopState = null, shopBusy = false, shopFetchAt = 0, shopPanel = null;
   let currentPosition = null, lastDistancePoint = null, distanceMeters = 0, gpsWarnings = 0;
   let outsideTimer = null, outside = false, packageClaimBusy = new Set(), lastAdvanceAt = 0;
 
@@ -116,6 +117,7 @@ if (!configured) {
     closeMaps();
     roomId = null; room = null; members = []; roles = []; requests = []; packages = [];
     lastSetupZoneKey = ""; lastGameZoneKey = "";
+    shopState=null;shopFetchAt=0;closeShop();
     settingsDirty = false; currentPosition = null; lastDistancePoint = null; distanceMeters = 0; gpsWarnings = 0;
     hideResults();setView("home");
   };
@@ -130,6 +132,11 @@ if (!configured) {
       if (mapTool === "zone") {
         if (gameOptions.zone.length >= 24) { setStatus("Et område kan ha maks 24 punkter."); return; }
         gameOptions.zone.push(point);
+      } else if (mapTool === "shop") {
+        if (!$("#shop-enabled").checked) { setStatus("Slå på shop først."); return; }
+        if ((gameOptions.shops||[]).length >= 4) { setStatus("Du kan plassere maks 4 shopper."); return; }
+        if (gameOptions.zone.length < 3 || !insideZone(point,gameOptions.zone)) { setStatus("Plasser shoppen inne i spilleområdet."); return; }
+        (gameOptions.shops ||= []).push(point);
       } else if (mapTool === "package") {
         if (!gameOptions.packagesEnabled) { setStatus("Slå på pakker i rundeoppsettet først."); return; }
         if (gameOptions.pendingPackages.length >= 8) { setStatus("Du kan legge ut maks 8 pakker."); return; }
@@ -156,6 +163,7 @@ if (!configured) {
     if (gameOptions.zone.length >= 2) window.L.polyline(gameOptions.zone.map(p => [p.lat,p.lng]), { color:"#36a56c", weight:4, dashArray:"7 6" }).addTo(setupLayers);
     if (gameOptions.zone.length >= 3) window.L.polygon(gameOptions.zone.map(p => [p.lat,p.lng]), { color:"#36a56c", weight:3, fillColor:"#36a56c", fillOpacity:.08 }).addTo(setupLayers);
     gameOptions.zone.forEach((p,i) => window.L.circleMarker([p.lat,p.lng], { radius:5, color:"#fff", weight:2, fillColor:"#36a56c", fillOpacity:1 }).bindTooltip(String(i+1)).addTo(setupLayers));
+    if(gameOptions.shopEnabled) (gameOptions.shops||[]).forEach(p=>drawShop(p,setupLayers));
     const pending = gameOptions.pendingPackages || packages.filter(p => !p.claimed_at).map(p => ({lat:p.lat,lng:p.lng}));
     pending.forEach(p => {
       window.L.circle([p.lat,p.lng], { radius:PACKAGE_RADIUS_METERS, color:"#f2c94c", weight:3, fillColor:"#f2c94c", fillOpacity:.18 }).addTo(setupLayers);
@@ -178,7 +186,8 @@ if (!configured) {
     mapTool = mapTool === tool ? null : tool;
     document.querySelectorAll("[data-map-tool]").forEach(button => button.classList.toggle("selected", button.dataset.mapTool === mapTool));
     const help = mapTool === "zone" ? "Trykk på kartet for å tegne spilleområdet. Minst tre punkter." :
-      mapTool === "package" ? "Trykk på kartet for å plassere pakker. Maks 8. Hver pakke får en gul sirkel på 10 meter." :
+      mapTool === "shop" ? "Trykk inne i sonen for å plassere en shop. Maks 4." :
+      mapTool === "package" ? "Trykk på kartet for å plassere pakker. Maks 8. Hver pakke får en gul sirkel på 5 meter." :
       "Kartredigeringen er ferdig. Trykk på et verktøy for å tegne eller plassere markører.";
     $("#map-instructions").textContent = help;
   };
@@ -203,6 +212,7 @@ if (!configured) {
     $("#position-precision").value = options.positionPrecision || "approx";
     $("#outside-rule").value = options.outsideRule || "out";
     $("#packages-enabled").checked = Boolean(options.packagesEnabled);
+    $("#shop-enabled").checked = Boolean(options.shopEnabled);
     renderMapSummary();
   };
   const renderPlayers = () => {
@@ -309,7 +319,7 @@ if (!configured) {
   };
   const syncPositions = async () => {
     const options = positionOptions();
-    const revealing = room?.phase === "live" && room.started_at && Date.parse(room.started_at) <= Date.now() && currentRole() === "hunter" && (Number(room.reveal_every_minutes) === 0 || Date.parse(room.reveal_until || "") > Date.now());
+    const revealing = room?.phase === "live" && room.started_at && Date.parse(room.started_at) <= Date.now() && currentRole() === "hunter" && (Number(room.reveal_every_minutes) === 0 || Date.parse(room.reveal_until || "") > Date.now() || Date.parse(shopState?.reveal_until||"")>Date.now());
     const areaStatus = $("#area-status");
     if (!revealing || !roomId) { areaStatus.hidden = true; clearRemoteMarkers(); return; }
     areaStatus.hidden = true;
@@ -317,6 +327,97 @@ if (!configured) {
     positionFetchBusy = true; lastPositionFetchAt = Date.now();
     try { const { data, error } = await supabase.rpc("funrun_get_visible_positions", { p_room_id: roomId }); if (error) throw error; const active = new Set(); for (const point of data || []) { if (point.user_id === user.id || Date.now() - Date.parse(point.updated_at) > 20000) continue; active.add(point.user_id); addMarkerForPosition(point, options.positionDisplay); } otherMarkers.forEach((marker,id) => { if (!active.has(id)) { marker.remove(); otherMarkers.delete(id); } }); } catch (error) { showError(error, "Jegeren kunne ikke hente posisjonene."); } finally { positionFetchBusy = false; }
   };
+
+  const shopItems={hide:"Skjult posisjon",reveal:"GPS-avsløring",shield:"Skjold",headstart:"Skjult forsprang",mystery:"Mysteriepakke"};
+  const shopDistance=(a,b)=>haversine(a,{lat:Number(b.lat),lng:Number(b.lng)});
+  const drawShop=(point,layer)=>{
+    if(!Number.isFinite(Number(point.lat))||!Number.isFinite(Number(point.lng)))return;
+    window.L.circle([point.lat,point.lng],{radius:10,color:"#f2c94c",weight:3,fillColor:"#f2c94c",fillOpacity:.18,interactive:false}).addTo(layer);
+    window.L.marker([point.lat,point.lng],{icon:window.L.divIcon({className:"",html:"<span style='font-size:26px'>🏪</span>",iconSize:[30,30],iconAnchor:[15,15]})}).addTo(layer);
+  };
+  const closeShop=()=>{if(shopPanel)shopPanel.hidden=true;};
+  const makeShopPanel=()=>{
+    if(shopPanel)return shopPanel;
+    const style=document.createElement("style");
+    style.textContent=`
+      #funrun-shop-button{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));left:12px;z-index:100;min-height:46px;background:#f2c94c;color:#182018;border:0;border-radius:12px;font-weight:800;padding:10px 16px}
+      #funrun-coins{position:fixed;bottom:calc(74px + env(safe-area-inset-bottom));left:12px;z-index:99;background:#17251c;color:#f2c94c;border-radius:12px;padding:6px 10px;font:800 14px system-ui}
+      #funrun-coins[hidden]{display:none!important}
+      #funrun-bag-button{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));right:12px;z-index:100;background:#203128;color:#fff;border:1px solid #8be1a8;border-radius:12px;padding:10px 14px;min-height:46px}
+      #funrun-bag-button[hidden],#funrun-shop-button[hidden],#funrun-shop-panel[hidden]{display:none!important}
+      #funrun-shop-panel{position:fixed;inset:0;z-index:2100;overflow:auto;background:#14221b;color:#f4f7f3;padding:calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));font-family:system-ui,sans-serif}
+      #funrun-shop-panel .shop-inner{max-width:540px;margin:auto}
+      #funrun-shop-panel .shop-row{background:#203128;border:1px solid #405448;border-radius:14px;padding:12px;margin:9px 0}
+      #funrun-shop-panel .shop-actions{display:flex;gap:8px;align-items:center;margin-top:8px}
+      #funrun-shop-panel button{padding:9px 12px;min-height:42px}
+      #funrun-shop-panel select{width:72px;background:#17251c;color:white;border:1px solid #405448;border-radius:8px;padding:8px}
+      #funrun-shop-panel .sale{color:#f2c94c;font-weight:800}
+    `;
+    document.head.append(style);
+    const coins=document.createElement("div");coins.id="funrun-coins";coins.hidden=true;coins.setAttribute("aria-label","Dine koin");document.body.append(coins);
+    const bag=document.createElement("button");bag.id="funrun-bag-button";bag.type="button";bag.textContent="🎒 Sekk";bag.hidden=true;document.body.append(bag);
+    bag.addEventListener("click",()=>{activeShopIndex=null;shopPanel.hidden=false;renderShopPanel();updateShop(true);});
+    const btn=document.createElement("button");btn.id="funrun-shop-button";btn.type="button";btn.hidden=true;btn.textContent="🏪 Åpne shop";document.body.append(btn);
+    shopPanel=document.createElement("section");shopPanel.id="funrun-shop-panel";shopPanel.hidden=true;shopPanel.setAttribute("aria-label","FunRun Shop");
+    shopPanel.innerHTML='<div class="shop-inner"><p class="sale">FUNRUN SHOP</p><h1>🏪 Shop</h1><p id="shop-coins"></p><div id="shop-stock"></div><h2>Sekken din</h2><div id="shop-inventory"></div><p id="shop-message" role="status"></p><button id="shop-close" type="button">Til kartet</button></div>';
+    document.body.append(shopPanel);
+    btn.addEventListener("click",()=>{if(!currentPosition)return;activeShopIndex=nearbyShop()?.index??null;shopPanel.hidden=false;renderShopPanel();updateShop(true);});
+    shopPanel.querySelector("#shop-close").addEventListener("click",closeShop);
+    return shopPanel;
+  };
+  let activeShopIndex=null;
+  const nearbyShop=()=>currentPosition&&shopState?.shops?.find(p=>shopDistance(currentPosition,p)<=10);
+  const renderShopPanel=()=>{
+    if(!shopPanel||shopPanel.hidden||!shopState)return;
+    const sh=activeShopIndex===null?null:shopState.shops.find(p=>p.index===activeShopIndex);
+    if(sh)activeShopIndex=sh.index;
+    shopPanel.querySelector("#shop-coins").textContent="🪙 "+shopState.coins+" koin";
+    const stock=shopPanel.querySelector("#shop-stock");stock.replaceChildren();
+    if(!sh)stock.textContent="Varer kjøpes i en shop på kartet.";
+    if(sh)for(const [key,label] of Object.entries(shopItems)){
+      const price=shopState.catalog[key],cost=sh.sale===key?Math.ceil(price/2):price,qty=Number(sh.stock[key]||0);
+      const row=document.createElement("div");row.className="shop-row";
+      const title=document.createElement("strong");title.textContent=label;row.append(title);
+      const desc=document.createElement("p");desc.textContent=(sh.sale===key?"🔥 TILBUD · "+price+" → ":"")+cost+" koin · "+qty+" på lager";if(sh.sale===key)desc.className="sale";row.append(desc);
+      const actions=document.createElement("div");actions.className="shop-actions";
+      const select=document.createElement("select");select.setAttribute("aria-label","Antall "+label);
+      for(let n=1;n<=Math.min(5,qty);n++){const opt=document.createElement("option");opt.value=String(n);opt.textContent=String(n);select.append(opt);}
+      const buy=document.createElement("button");buy.className="primary";buy.type="button";buy.textContent="Kjøp";buy.disabled=qty===0;
+      buy.addEventListener("click",async()=>{buy.disabled=true;try{shopState=await callRpc("funrun_shop_buy",{p_room_id:roomId,p_shop_index:sh.index,p_item:key,p_quantity:Number(select.value)});renderShopPanel();shopPanel.querySelector("#shop-message").textContent="Kjøpet er gjennomført.";}catch(e){shopPanel.querySelector("#shop-message").textContent=e.message||"Kunne ikke kjøpe varen.";buy.disabled=false;}});
+      actions.append(select,buy);row.append(actions);stock.append(row);
+    }
+    const inv=shopPanel.querySelector("#shop-inventory");inv.replaceChildren();
+    let any=false;
+    for(const [key,label] of Object.entries(shopItems)){
+      const n=Number(shopState.inventory[key]||0);if(!n)continue;any=true;
+      const row=document.createElement("div");row.className="shop-row";row.textContent=label+" × "+n+" ";
+      if(key==="shield")row.append(document.createTextNode("(brukes automatisk ved sonebrudd)"));
+      else {const use=document.createElement("button");use.type="button";use.textContent="Bruk";use.addEventListener("click",async()=>{use.disabled=true;try{const result=await callRpc("funrun_shop_use",{p_room_id:roomId,p_item:key});shopState=result.state;renderShopPanel();closeShop();setStatus(result.effect);const toast=$("#game-toast");toast.hidden=false;toast.textContent=result.effect;}catch(e){shopPanel.querySelector("#shop-message").textContent=e.message||"Kunne ikke bruke varen.";use.disabled=false;}});row.append(use);}
+      inv.append(row);
+    }
+    if(!any)inv.textContent="Du har ingen varer ennå.";
+  };
+  const updateShop=async(force=false)=>{
+    if(room?.phase!=="live"||!room.game_options?.shopEnabled){const b=$("#funrun-shop-button");if(b)b.hidden=true;const bag=$("#funrun-bag-button");if(bag)bag.hidden=true;const coins=$("#funrun-coins");if(coins)coins.hidden=true;closeShop();return;}
+    makeShopPanel();
+    const button=$("#funrun-shop-button");
+    const near=nearbyShop();button.hidden=!near;
+    const bag=$("#funrun-bag-button");if(bag)bag.hidden=!shopState||!Object.values(shopState.inventory||{}).some(n=>Number(n)>0);
+    if(shopPanel&&!shopPanel.hidden&&activeShopIndex!==null&&!near)closeShop();
+    if(shopBusy||(!force&&Date.now()-shopFetchAt<5000))return;
+    shopBusy=true;shopFetchAt=Date.now();
+    try{
+      const old=JSON.stringify(shopState?.shops||[]);
+      shopState=await callRpc("funrun_shop_state",{p_room_id:roomId});
+      button.hidden=!nearbyShop();
+      const coins=$("#funrun-coins");if(coins){coins.hidden=false;coins.textContent="🪙 "+shopState.coins+" koin";}
+      const bag=$("#funrun-bag-button");if(bag)bag.hidden=!Object.values(shopState.inventory||{}).some(n=>Number(n)>0);
+      if(old!==JSON.stringify(shopState.shops||[]))renderGameMap();
+      if(shopPanel&&!shopPanel.hidden)renderShopPanel();
+    }catch(e){button.hidden=true;}
+    finally{shopBusy=false;}
+  };
+
   const renderGameMap = () => {
     ensureGameMap();
     if (!gameMap || !gameLayers || !room) return;
@@ -324,6 +425,7 @@ if (!configured) {
     const options = { ...DEFAULT_OPTIONS, ...(room.game_options || {}) };
     const zone = Array.isArray(options.zone) ? options.zone : [];
     if (zone.length >= 3) window.L.polygon(zone.map(p => [p.lat,p.lng]), { color:"#28a86a", weight:3, fillColor:"#28a86a", fillOpacity:.08, dashArray:"8 5" }).addTo(gameLayers);
+    if(options.shopEnabled) (shopState?.shops||[]).forEach(p=>drawShop(p,gameLayers));
     if (options.packagesEnabled) packages.filter(p => !p.claimed_at).forEach(p => {
       window.L.circle([p.lat,p.lng], { radius:PACKAGE_RADIUS_METERS, color:"#f2c94c", weight:3, fillColor:"#f2c94c", fillOpacity:.18 }).addTo(gameLayers);
       window.L.marker([p.lat,p.lng], { icon:window.L.divIcon({ className:"", html:"<span style='font-size:24px'>📦</span>", iconSize:[28,28], iconAnchor:[14,14] }) }).addTo(gameLayers);
@@ -334,7 +436,7 @@ if (!configured) {
   const secondsText = value => Math.floor(value/60) + ":" + String(value%60).padStart(2,"0");
   const renderGame = () => {
     if (!room || !user) return;
-    if(room.phase==="finished"){if(gpsWatch!==null||currentPosition)stopGps(false);if(gameTimer){clearInterval(gameTimer);gameTimer=null;}showResults();return;}
+    if(room.phase==="finished"){if(gpsWatch!==null||currentPosition)stopGps(false);if(gameTimer){clearInterval(gameTimer);gameTimer=null;}closeShop();const b=$("#funrun-shop-button");if(b)b.hidden=true;const bag=$("#funrun-bag-button");if(bag)bag.hidden=true;const coins=$("#funrun-coins");if(coins)coins.hidden=true;showResults();return;}
     const role = currentRole(), now = Date.now(), startAt = Date.parse(room.started_at || "");
     if ((role === "out" || room.phase !== "live") && (gpsWatch !== null || currentPosition || ownMarker)) stopGps(false);
     setView("game"); renderGameMap();
@@ -396,7 +498,7 @@ if (!configured) {
     if(!Number.isInteger(revealEvery)||revealEvery<0||revealEvery>60)throw new Error("Kartintervallet må være 0–60 hele minutter.");
     if(!Number.isInteger(revealSeconds)||revealSeconds<1||revealSeconds>120)throw new Error("Posisjoner kan vises i 1–120 hele sekunder.");
     if($("#headstart-enabled").checked&&(!Number.isInteger(headstart)||headstart<1||headstart>3600))throw new Error("Nedtellingen må være 1–3600 hele sekunder.");
-    gameOptions={...gameOptions,positionDisplay:$("#position-display").value,positionPrecision:$("#position-precision").value,outsideRule:$("#outside-rule").value,packagesEnabled:$("#packages-enabled").checked,pendingPackages:gameOptions.pendingPackages||packages.filter(p=>!p.claimed_at).map(p=>({lat:p.lat,lng:p.lng}))};
+    gameOptions={...gameOptions,shopEnabled:$("#shop-enabled").checked,shops:$("#shop-enabled").checked?(gameOptions.shops||[]):[],positionDisplay:$("#position-display").value,positionPrecision:$("#position-precision").value,outsideRule:$("#outside-rule").value,packagesEnabled:$("#packages-enabled").checked,pendingPackages:gameOptions.pendingPackages||packages.filter(p=>!p.claimed_at).map(p=>({lat:p.lat,lng:p.lng}))};
     return {mode:$("#mode").value,minutes,revealEvery,revealSeconds,headstart,options:gameOptions};
   };
   const persistSettings = async () => { const settings=collectSettings(); if(!settings.options.packagesEnabled)settings.options.pendingPackages=[]; const {error}=await supabase.rpc("funrun_save_full_setup",{p_room_id:roomId,p_mode:settings.mode,p_duration_minutes:settings.minutes,p_headstart_seconds:settings.headstart,p_reveal_every_minutes:settings.revealEvery,p_reveal_seconds:settings.revealSeconds,p_game_options:settings.options,p_packages:settings.options.pendingPackages||[]}); if(error)throw error; settingsDirty=false;gameOptions.pendingPackages=[];await refreshRoom(); };
@@ -405,7 +507,7 @@ if (!configured) {
   const haversine = (a,b) => { const rad=n=>n*Math.PI/180,R=6371000,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng); const value=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2; return R*2*Math.atan2(Math.sqrt(value),Math.sqrt(1-value)); };
   const insideZone = (point,polygon) => { if(!polygon||polygon.length<3)return true; let inside=false; for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){const a=polygon[i],b=polygon[j];const intersects=((a.lng>point.lng)!==(b.lng>point.lng))&&(point.lat<(b.lat-a.lat)*(point.lng-a.lng)/(b.lng-a.lng||1e-12)+a.lat);if(intersects)inside=!inside;}return inside; };
   const distanceToBoundary = (point,polygon) => { if(!polygon||polygon.length<2)return Infinity; const mLat=111320,mLng=111320*Math.cos(point.lat*Math.PI/180);let best=Infinity;for(let i=0;i<polygon.length;i++){const a=polygon[i],b=polygon[(i+1)%polygon.length],ax=(a.lng-point.lng)*mLng,ay=(a.lat-point.lat)*mLat,bx=(b.lng-point.lng)*mLng,by=(b.lat-point.lat)*mLat;const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));best=Math.min(best,Math.hypot(ax+t*dx,ay+t*dy));}return best; };
-  const checkZone = point => { const polygon=room?.game_options?.zone||[];if(polygon.length<3)return;if(point.accuracy>100){if(outsideTimer){clearTimeout(outsideTimer);outsideTimer=null;}outside=false;$("#gps-status").classList.remove("alert");$("#gps-status").textContent="GPS-signalet er unøyaktig akkurat nå. Vent litt på bedre signal.";return;}const isInside=insideZone(point,polygon),near=!isInside||distanceToBoundary(point,polygon)<35;$("#gps-status").classList.toggle("alert",near);if(isInside){if(outsideTimer){clearTimeout(outsideTimer);outsideTimer=null;}outside=false;$("#gps-status").textContent=near?"Du nærmer deg grensen. Hold deg innenfor sonen.":"GPS aktiv. Du er innenfor spilleområdet.";return;}if(!outside)gpsWarnings++;$("#gps-status").textContent="Du er utenfor sonen. Gå inn igjen innen 10 sekunder.";if(!outsideTimer){outside=true;if(currentRole()!=="runner")return;outsideTimer=setTimeout(async()=>{outsideTimer=null;if(!outside||!currentPosition||insideZone(currentPosition,room?.game_options?.zone||[]))return;try{await callRpc("funrun_apply_zone_penalty",{p_room_id:roomId});$("#gps-status").textContent="Du var utenfor sonen i 10 sekunder. Regelen er brukt.";await refreshRoom();}catch(error){showError(error,"Kunne ikke bruke regelen for sonegrensen.");}},10000);} };
+  const checkZone = point => { const polygon=room?.game_options?.zone||[];if(polygon.length<3)return;if(point.accuracy>100){if(outsideTimer){clearTimeout(outsideTimer);outsideTimer=null;}outside=false;$("#gps-status").classList.remove("alert");$("#gps-status").textContent="GPS-signalet er unøyaktig akkurat nå. Vent litt på bedre signal.";return;}const isInside=insideZone(point,polygon),near=!isInside||distanceToBoundary(point,polygon)<35;$("#gps-status").classList.toggle("alert",near);if(isInside){if(outsideTimer){clearTimeout(outsideTimer);outsideTimer=null;}outside=false;$("#gps-status").textContent=near?"Du nærmer deg grensen. Hold deg innenfor sonen.":"GPS aktiv. Du er innenfor spilleområdet.";return;}if(!outside)gpsWarnings++;$("#gps-status").textContent="Du er utenfor sonen. Gå inn igjen innen 10 sekunder.";if(!outsideTimer){outside=true;if(currentRole()!=="runner")return;outsideTimer=setTimeout(async()=>{outsideTimer=null;if(!outside||!currentPosition||insideZone(currentPosition,room?.game_options?.zone||[]))return;try{const penalty=await callRpc("funrun_apply_zone_penalty",{p_room_id:roomId});$("#gps-status").textContent=penalty==="shield"?"Skjoldet beskyttet deg mot sonebruddet.":"Du var utenfor sonen i 10 sekunder. Regelen er brukt.";await refreshRoom();}catch(error){showError(error,"Kunne ikke bruke regelen for sonegrensen.");}},10000);} };
   const checkNearbyItems = async point => { if(!room||room.phase!=="live")return;if(point.accuracy>60)return;if(room.game_options?.packagesEnabled){const pkg=packages.find(p=>!p.claimed_at&&haversine(point,{lat:p.lat,lng:p.lng})<=PACKAGE_RADIUS_METERS);if(pkg&&!packageClaimBusy.has(pkg.id)){packageClaimBusy.add(pkg.id);try{const result=await callRpc("funrun_claim_package",{p_room_id:roomId,p_package_id:pkg.id});$("#package-result").hidden=false;$("#package-result").textContent=result.level+": "+result.effect;await refreshRoom();}catch(error){if(!/ikke nær nok|not near/i.test(error.message||""))showError(error,"Kunne ikke åpne pakken.");}finally{packageClaimBusy.delete(pkg.id);}}} };
   const ensureLiveGps = () => {
     if (!roomId || room?.phase !== "live" || currentRole() === "out" || !currentRole() || Date.parse(room.started_at || "") > Date.now()) return;
@@ -414,8 +516,8 @@ if (!configured) {
     startGps();
   };
   const gpsError = error => { if(gpsWatch!==null&&navigator.geolocation)navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;$("#gps-toggle").textContent="Start GPS";if(error?.code!==1 && room?.phase==="live"){if(gpsRetry)clearTimeout(gpsRetry);gpsRetry=setTimeout(()=>{gpsRetry=null;gpsAttemptedRoom=null;ensureLiveGps();},8000);}if(error?.code===1)$("#gps-status").textContent="Posisjonstilgang ble avslått. Tillat posisjon for denne nettsiden i nettleseren, og prøv igjen.";else if(error?.code===2)$("#gps-status").textContent="Telefonen finner ikke posisjonen nå. Slå på posisjonstjenester og gå ut med fri sikt.";else if(error?.code===3)$("#gps-status").textContent="GPS brukte for lang tid. Prøv igjen utendørs.";else $("#gps-status").textContent="GPS kunne ikke startes. Sjekk posisjonstilgangen i nettleseren."; };
-  const startGps = () => { if(!navigator.geolocation){$("#gps-status").textContent="Nettleseren støtter ikke GPS.";return;}if(!window.isSecureContext){$("#gps-status").textContent="GPS krever en sikker HTTPS-nettside.";return;}if(!roomId||room?.phase!=="live"||currentRole()==="out")return;if(Date.parse(room.started_at||"")>Date.now()){$("#gps-status").textContent="GPS blir tilgjengelig når nedtellingen er ferdig.";return;}$("#gps-status").textContent="Venter på GPS-tillatelse. Trykk Tillat når nettleseren spør.";$("#gps-toggle").textContent="Starter GPS …";try{gpsWatch=navigator.geolocation.watchPosition(async position=>{if(!roomId||room?.phase!=="live"||currentRole()==="out"){stopGps(false);return;}const point={lat:position.coords.latitude,lng:position.coords.longitude,accuracy:position.coords.accuracy};if(lastDistancePoint&&position.coords.accuracy<=100){const moved=haversine(lastDistancePoint,point);if(moved<120)distanceMeters+=moved;}if(position.coords.accuracy<=100)lastDistancePoint=point;currentPosition=point;ensureGameMap();if(gameMap){if(!ownMarker)ownMarker=window.L.circleMarker([point.lat,point.lng],{radius:9,color:"#fff",weight:3,fillColor:"#1685f8",fillOpacity:1}).bindTooltip("Du",{permanent:true,direction:"top"}).addTo(gameMap);else ownMarker.setLatLng([point.lat,point.lng]);if(!gameMap.getBounds().contains([point.lat,point.lng]))gameMap.setView([point.lat,point.lng],Math.max(gameMap.getZoom(),16));}$("#gps-toggle").textContent="Stopp GPS";checkZone(point);const now=Date.now();if(now-lastPositionSentAt>=5000){lastPositionSentAt=now;try{await callRpc("funrun_upsert_position",{p_room_id:roomId,p_lat:point.lat,p_lng:point.lng});if(point.accuracy<=60)await checkNearbyItems(point);}catch(error){showError(error,"GPS ble ikke delt. Kontroller at du er i den aktive lobbyen.");}}},gpsError,{enableHighAccuracy:true,maximumAge:1500,timeout:25000});}catch(error){gpsWatch=null;$("#gps-toggle").textContent="Start GPS";showError(error,"GPS kunne ikke startes i denne nettleseren.");} };
-  const gameTick = () => { if(!room||room.phase!=="live")return;const now=Date.now(),startAt=Date.parse(room.started_at||"");if(startAt>now){$("#timer").textContent=secondsText(Math.ceil((startAt-now)/1000));$("#game-status").textContent="Forsprang — gjem dere!";return;}ensureLiveGps();const remaining=Math.max(0,Math.ceil((Date.parse(room.ends_at||"")-now)/1000));$("#timer").textContent=secondsText(remaining);$("#gps-toggle").disabled=currentRole()==="out"||startAt>now;if(currentRole()==="hunter")$("#game-status").textContent="Du er jeger.";else if(currentRole()==="out")$("#game-status").textContent="Du er ute.";else $("#game-status").textContent="Du er på flukt.";const shouldAdvance=isHost()&&(remaining<=0||(Number(room.reveal_every_minutes)>0&&Date.parse(room.next_reveal_at||"")<=now));if(shouldAdvance&&now-lastAdvanceAt>1400){lastAdvanceAt=now;callRpc("funrun_advance_round",{p_room_id:roomId}).then(refreshRoom).catch(error=>showError(error));}syncPositions(); };
+  const startGps = () => { if(!navigator.geolocation){$("#gps-status").textContent="Nettleseren støtter ikke GPS.";return;}if(!window.isSecureContext){$("#gps-status").textContent="GPS krever en sikker HTTPS-nettside.";return;}if(!roomId||room?.phase!=="live"||currentRole()==="out")return;if(Date.parse(room.started_at||"")>Date.now()){$("#gps-status").textContent="GPS blir tilgjengelig når nedtellingen er ferdig.";return;}$("#gps-status").textContent="Venter på GPS-tillatelse. Trykk Tillat når nettleseren spør.";$("#gps-toggle").textContent="Starter GPS …";try{gpsWatch=navigator.geolocation.watchPosition(async position=>{if(!roomId||room?.phase!=="live"||currentRole()==="out"){stopGps(false);return;}const point={lat:position.coords.latitude,lng:position.coords.longitude,accuracy:position.coords.accuracy};if(lastDistancePoint&&position.coords.accuracy<=100){const moved=haversine(lastDistancePoint,point);if(moved<120)distanceMeters+=moved;}if(position.coords.accuracy<=100)lastDistancePoint=point;currentPosition=point;ensureGameMap();if(gameMap){if(!ownMarker)ownMarker=window.L.circleMarker([point.lat,point.lng],{radius:9,color:"#fff",weight:3,fillColor:"#1685f8",fillOpacity:1}).bindTooltip("Du",{permanent:true,direction:"top"}).addTo(gameMap);else ownMarker.setLatLng([point.lat,point.lng]);if(!gameMap.getBounds().contains([point.lat,point.lng]))gameMap.setView([point.lat,point.lng],Math.max(gameMap.getZoom(),16));}$("#gps-toggle").textContent="Stopp GPS";checkZone(point);updateShop();const now=Date.now();if(now-lastPositionSentAt>=5000){lastPositionSentAt=now;try{await callRpc("funrun_upsert_position",{p_room_id:roomId,p_lat:point.lat,p_lng:point.lng});if(point.accuracy<=60)await checkNearbyItems(point);}catch(error){showError(error,"GPS ble ikke delt. Kontroller at du er i den aktive lobbyen.");}}},gpsError,{enableHighAccuracy:true,maximumAge:1500,timeout:25000});}catch(error){gpsWatch=null;$("#gps-toggle").textContent="Start GPS";showError(error,"GPS kunne ikke startes i denne nettleseren.");} };
+  const gameTick = () => { if(!room||room.phase!=="live")return;updateShop();const now=Date.now(),startAt=Date.parse(room.started_at||"");if(startAt>now){$("#timer").textContent=secondsText(Math.ceil((startAt-now)/1000));$("#game-status").textContent="Forsprang — gjem dere!";return;}ensureLiveGps();const remaining=Math.max(0,Math.ceil((Date.parse(room.ends_at||"")-now)/1000));$("#timer").textContent=secondsText(remaining);$("#gps-toggle").disabled=currentRole()==="out"||startAt>now;if(currentRole()==="hunter")$("#game-status").textContent="Du er jeger.";else if(currentRole()==="out")$("#game-status").textContent="Du er ute.";else $("#game-status").textContent="Du er på flukt.";const shouldAdvance=isHost()&&(remaining<=0||(Number(room.reveal_every_minutes)>0&&Date.parse(room.next_reveal_at||"")<=now));if(shouldAdvance&&now-lastAdvanceAt>1400){lastAdvanceAt=now;callRpc("funrun_advance_round",{p_room_id:roomId}).then(refreshRoom).catch(error=>showError(error));}syncPositions(); };
   const searchPlaces = async () => { const query=$("#place-search").value.trim();if(query.length<2){$("#place-status").textContent="Skriv minst to bokstaver.";return;}$("#place-status").textContent="Søker i Norge …";try{const url="https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=no&limit=5&accept-language=no&q="+encodeURIComponent(query);const response=await fetch(url,{headers:{"Accept":"application/json"}});if(!response.ok)throw new Error("Stedssøket svarte ikke. Prøv igjen.");searchResults=await response.json();const holder=$("#place-results");holder.replaceChildren();searchResults.forEach((place,index)=>{const button=document.createElement("button");button.type="button";button.textContent=place.display_name;button.dataset.index=String(index);button.addEventListener("click",()=>{const selected=searchResults[index],center=[Number(selected.lat),Number(selected.lon)];ensureSetupMap();setupMap.setView(center,16);$("#place-search").value=selected.name||selected.display_name.split(",")[0];holder.replaceChildren();$("#place-status").textContent="Kartet er sentret på stedet.";});holder.append(button);});$("#place-status").textContent=searchResults.length?"Velg stedet du mente.":"Fant ingen steder i Norge med det navnet.";}catch(error){$("#place-status").textContent=error.message||"Stedssøket feilet.";} };
 
   $("#guest-form").addEventListener("submit",async event=>{event.preventDefault();const name=$("#guest-display-name").value.trim();if(name.length<2){setStatus("Skriv inn et navn på minst to tegn.");return;}const button=$("#guest-submit");button.disabled=true;setStatus("Lager gjestekonto …");try{const {error}=await supabase.auth.signInAnonymously({options:{data:{display_name:name.slice(0,24)}}});if(error)throw error;setStatus("");}catch(error){if(error?.status===429)setStatus("Mange prøver samtidig. Vent litt og prøv igjen.");else showError(error,"Kunne ikke starte som gjest.");}finally{button.disabled=false;}});
@@ -469,11 +571,12 @@ if (!configured) {
   $("#headstart-enabled").addEventListener("change",()=>{$("#headstart-wrap").hidden=!$("#headstart-enabled").checked;settingsDirty=true;});
   $("#reveal-every").addEventListener("change",()=>{$("#custom-interval-wrap").hidden=$("#reveal-every").value!=="custom";settingsDirty=true;});
   $("#mode").addEventListener("change",()=>{settingsDirty=true;renderMapSummary();});
+  $("#shop-enabled").addEventListener("change",()=>{gameOptions.shopEnabled=$("#shop-enabled").checked;settingsDirty=true;renderSetupMap();});
   $("#packages-enabled").addEventListener("change",()=>{gameOptions.packagesEnabled=$("#packages-enabled").checked;settingsDirty=true;renderMapSummary();renderSetupMap();});
   ["minutes","headstart-seconds","custom-interval","reveal-seconds","position-display","position-precision","outside-rule"].forEach(id=>{const node=$("#"+id);if(!node)return;node.addEventListener("input",()=>{settingsDirty=true;renderMapSummary();});node.addEventListener("change",()=>{settingsDirty=true;renderMapSummary();});});
-  document.querySelectorAll("[data-map-tool]").forEach(button=>button.addEventListener("click",()=>{if(button.dataset.mapTool==="package"&&!$("#packages-enabled").checked){setStatus("Slå på pakker i rundeoppsettet først.");return;}setMapTool(button.dataset.mapTool);}));
-  $("#undo-map-point").addEventListener("click",()=>{if(mapTool==="zone")gameOptions.zone.pop();else if(mapTool==="package")gameOptions.pendingPackages.pop();settingsDirty=true;renderSetupMap();renderMapSummary();});
-  $("#clear-map-points").addEventListener("click",()=>{if(mapTool==="zone")gameOptions.zone=[];else if(mapTool==="package")gameOptions.pendingPackages=[];settingsDirty=true;renderSetupMap();renderMapSummary();});
+  document.querySelectorAll("[data-map-tool]").forEach(button=>button.addEventListener("click",()=>{if(button.dataset.mapTool==="shop"&&!$("#shop-enabled").checked){setStatus("Slå på shop først.");return;}if(button.dataset.mapTool==="package"&&!$("#packages-enabled").checked){setStatus("Slå på pakker i rundeoppsettet først.");return;}setMapTool(button.dataset.mapTool);}));
+  $("#undo-map-point").addEventListener("click",()=>{if(mapTool==="zone")gameOptions.zone.pop();else if(mapTool==="shop")(gameOptions.shops||[]).pop();else if(mapTool==="package")gameOptions.pendingPackages.pop();settingsDirty=true;renderSetupMap();renderMapSummary();});
+  $("#clear-map-points").addEventListener("click",()=>{if(mapTool==="zone")gameOptions.zone=[];else if(mapTool==="shop")gameOptions.shops=[];else if(mapTool==="package")gameOptions.pendingPackages=[];settingsDirty=true;renderSetupMap();renderMapSummary();});
   $("#finish-map-edit").addEventListener("click",()=>{mapTool=null;document.querySelectorAll("[data-map-tool]").forEach(button=>button.classList.remove("selected"));$("#map-instructions").textContent="Kartredigeringen er ferdig.";});
   $("#search-place").addEventListener("click",searchPlaces);$("#place-search").addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();searchPlaces();}});
   $("#gps-toggle").addEventListener("click",()=>gpsWatch===null?startGps():stopGps());
