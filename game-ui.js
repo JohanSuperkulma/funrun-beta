@@ -119,7 +119,5 @@
   document.addEventListener("funrun:locate", event => {
     if (gameMap) gameMap.setView(event.detail, Math.max(gameMap.getZoom(), 16));
   });
-  const observer = new MutationObserver(() => { ensureControls(); renderInfo(); });
-  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "disabled"] });
   setInterval(() => { hookLeaflet(); ensureControls(); renderInfo(); }, 1000);
 })();
