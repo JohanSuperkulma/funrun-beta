@@ -20,7 +20,7 @@
       .funrun-package-title{margin:8px 0;font-size:clamp(38px,12vw,58px);line-height:1;font-weight:950;letter-spacing:.04em}
       .funrun-package-title.good{color:#69e795}.funrun-package-title.bad{color:#ff7373}
       .funrun-package-overlay button{width:100%;margin-top:18px;padding:12px;border:1px solid #8be1a8;border-radius:12px;background:#8be1a8;color:#102016;font:700 16px system-ui;cursor:pointer}
-      .package-radius{stroke:#b3ff4a;stroke-width:3;fill:#b3ff4a;fill-opacity:.12;filter:drop-shadow(0 0 5px #b3ff4a)}
+      .package-radius{stroke:#f2c94c;stroke-width:3;fill:#f2c94c;fill-opacity:.12;filter:drop-shadow(0 0 5px #f2c94c)}
       @keyframes funrun-burst{0%{transform:scale(.15) rotate(-35deg);opacity:0}55%{transform:scale(1.35) rotate(12deg);opacity:1}100%{transform:scale(1);opacity:1}}
       @keyframes funrun-spark{0%{opacity:0;transform:scale(.3)}45%{opacity:1;transform:scale(1.3)}100%{opacity:0;transform:scale(1.7)}}
     `;
@@ -46,7 +46,7 @@
     claimTimer = setTimeout(() => {
       if (!overlay.hidden && overlay.querySelector("button").hidden) {
         resultTitle.textContent = "Kom nærmere pakken";
-        resultEffect.textContent = "Stå innenfor den lysende 10-meterssirkelen og prøv igjen.";
+        resultEffect.textContent = "Stå innenfor den lysende 5-meterssirkelen og prøv igjen.";
         overlay.querySelector("button").hidden = false;
       }
       allowOneClaim = false;
@@ -63,7 +63,7 @@
     const button = document.querySelector("#open-package");
     if (!button) return;
     const packages = packagePoints.get("game-map") || [];
-    const nearby = Boolean(userPoint && packages.some(point => metersBetween(userPoint, point) <= 10));
+    const nearby = Boolean(userPoint && packages.some(point => metersBetween(userPoint, point) <= 5));
     if (button.hidden !== !nearby) button.hidden = !nearby;
     if (nearby && button.textContent !== "Åpne pakke") button.textContent = "Åpne pakke";
   };
@@ -126,9 +126,6 @@
           if (!packagePoints.has(mapId)) packagePoints.set(mapId, []);
           const list = packagePoints.get(mapId);
           if (!list.some(item => item.lat === point.lat && item.lng === point.lng)) list.push(point);
-          if (mapId === "game-map" && target._map) L.circle([point.lat, point.lng], {
-            radius: 10, interactive: false, className: "package-radius", color: "#b3ff4a", fillColor: "#b3ff4a", fillOpacity: .12, weight: 3
-          }).addTo(target);
           refreshOpenButton();
         }
         return marker;
