@@ -64,8 +64,8 @@
     if (!button) return;
     const packages = packagePoints.get("game-map") || [];
     const nearby = Boolean(userPoint && packages.some(point => metersBetween(userPoint, point) <= 10));
-    button.hidden = !nearby;
-    if (nearby) button.textContent = "Åpne pakke";
+    if (button.hidden !== !nearby) button.hidden = !nearby;
+    if (nearby && button.textContent !== "Åpne pakke") button.textContent = "Åpne pakke";
   };
 
   const nativeFetch = window.fetch.bind(window);
