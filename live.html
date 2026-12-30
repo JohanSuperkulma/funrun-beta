@@ -144,6 +144,7 @@
             <label>Posisjonsnøyaktighet<select id="position-precision"><option value="approx">Omtrent</option><option value="exact">Nøyaktig</option></select></label>
           </div>
           <label style="margin-top:8px">Hvis noen er utenfor sonen i 10 sekunder<select id="outside-rule"><option value="out">Spilleren blir ute</option><option value="hunter">Spilleren blir jeger</option><option value="penalty">Gi 60 sekunders bot</option></select></label>
+          <div class="switch" style="margin-top:12px"><input id="shop-enabled" type="checkbox"><label for="shop-enabled">Bruk shop på kartet</label></div>
           <div class="switch" style="margin-top:12px"><input id="packages-enabled" type="checkbox"><label for="packages-enabled">Bruk pakker med fordeler og ulemper</label></div>
           <button class="primary" id="save-settings" type="button" style="margin-top:12px">Lagre rundeoppsett</button>
           <p class="note">Alle innstillinger lagres i lobbyen og deles med spillerne.</p>
@@ -156,6 +157,7 @@
           <div class="map-actions" style="margin-bottom:9px">
             <button type="button" data-map-tool="zone" id="draw-zone">Tegn område</button>
             <button type="button" data-map-tool="package" id="place-packages">Legg ut pakker</button>
+            <button type="button" data-map-tool="shop" id="place-shops">Plasser shop</button>
             <button type="button" id="undo-map-point">Angre siste punkt</button>
             <button type="button" id="clear-map-points">Tøm valgt markering</button>
             <button type="button" class="primary" id="finish-map-edit">Ferdig med kart</button>
@@ -201,15 +203,15 @@
 
 <script>
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=23").catch(() => {}));
+    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=24").catch(() => {}));
   }
 </script>
 <script id="leaflet-library" src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="./satellite-maps.js?v=23"></script>
-<script src="./package-flow.js?v=23"></script>
-<script src="./game-ui.js?v=23"></script>
+<script src="./satellite-maps.js?v=24"></script>
+<script src="./package-flow.js?v=24"></script>
+<script src="./game-ui.js?v=24"></script>
 <script type="module">
-  import("./supabase-live.js?v=23").catch(() => {
+  import("./supabase-live.js?v=24").catch(() => {
     document.getElementById("status").textContent = "Kunne ikke laste innloggingen. Sjekk internett og last siden på nytt.";
   });
 </script>
