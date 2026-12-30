@@ -8,7 +8,7 @@ const appView = $("#app-view");
 const statusNode = $("#status");
 const setStatus = message => { statusNode.textContent = message || ""; };
 const configured = supabaseConfig.url && supabaseConfig.publishableKey && !supabaseConfig.publishableKey.includes("PASTE_");
-const PACKAGE_RADIUS_METERS = 10;
+const PACKAGE_RADIUS_METERS = 5;
 const DEFAULT_OPTIONS = {
   zone: [], pendingPackages: [],
   positionDisplay: "names", positionPrecision: "approx", outsideRule: "out", packagesEnabled: false
