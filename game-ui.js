@@ -87,17 +87,7 @@
       game.append(locate);
     }
 
-    const gps = document.querySelector("#gps-toggle");
-    const status = document.querySelector("#gps-status");
-    const visible = !game.hidden;
-    const statusText = status?.textContent || "";
-    const permissionFailed = /avslått|avsl[aå]|ikke startes|finner ikke posisjonen|for lang tid/i.test(statusText);
-    if (!visible) gpsStartAttempted = false;
-    // Browser permission is still required. Start sharing automatically as soon as the live round permits it.
-    if (visible && gps && !gps.disabled && gps.textContent.includes("Start GPS") && !gpsStartAttempted && !permissionFailed) {
-      gpsStartAttempted = true;
-      gps.click();
-    }
+
   };
 
   const renderInfo = () => {

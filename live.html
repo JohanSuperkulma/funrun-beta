@@ -169,7 +169,7 @@
               <li>For å ta noen må jegeren ta på spilleren i virkeligheten.</li>
               <li>Jegeren trykker «Jeg har tatt noen». Spilleren stopper og bekrefter.</li>
               <li>Hold dere innenfor sonen og unna trafikk og private områder.</li>
-              <li>GPS deles bare etter at du trykker «Start GPS».</li>
+              <li>GPS starter automatisk i runden når du har gitt posisjonstilgang.</li>
               <li>Stopp leken hvis noen trenger hjelp eller pause.</li>
             </ol>
           </div>
@@ -187,10 +187,10 @@
   <div class="game-map"><div id="game-map" aria-label="Veikart med GPS og spilleområde"></div></div>
   <div class="game-top"><div class="game-pill" id="game-status">Kobler til runden …</div><div class="game-pill" id="timer">00:00</div></div>
   <div class="game-bottom">
-    <div id="gps-status" class="gps-status">GPS er av. Trykk Start GPS for å dele posisjonen din.</div>
+    <div id="gps-status" class="gps-status">GPS starter automatisk når runden begynner. Tillat posisjon når telefonen spør.</div>
     <div id="area-status" class="gps-status" hidden></div>
     <div id="game-toast" class="toast" hidden></div>
-    <div class="live-buttons"><button id="gps-toggle" type="button">Start GPS</button><button id="back-to-lobby" type="button">Lobby</button></div>
+    <div class="live-buttons" hidden><button id="gps-toggle" type="button" hidden>Start GPS</button><button id="back-to-lobby" type="button" hidden>Lobby</button></div>
     <label id="tag-target-label" style="margin-top:8px" hidden>Hvem ble tatt?<select id="tag-target"></select></label>
     <button class="primary" id="request-tag" type="button" hidden style="margin-top:8px">Jeg har tatt noen</button>
     <div id="tag-confirm" class="toast" hidden><p id="tag-confirm-text"></p><button class="primary" id="tag-confirm-button" type="button">Jeg bekrefter</button></div>
@@ -205,6 +205,14 @@
   }
 </script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script type="module" src="./supabase-live.js?v=17"></script>
+<script src="./auth-form-state.js?v=19"></script>
+<script src="./satellite-maps.js?v=19"></script>
+<script src="./package-flow.js?v=19"></script>
+<script src="./game-ui.js?v=19"></script>
+<script type="module">
+  import("./supabase-live.js?v=19").catch(() => {
+    document.getElementById("status").textContent = "Kunne ikke laste innloggingen. Sjekk internett og last siden på nytt.";
+  });
+</script>
 </body>
 </html>

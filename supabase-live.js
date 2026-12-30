@@ -1,4 +1,5 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2")
+  .catch(() => import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm"));
 import { supabaseConfig } from "./supabase-config.js";
 
 const $ = selector => document.querySelector(selector);
@@ -18,11 +19,24 @@ if (!configured) {
   $("#setup-note").hidden = false;
   $("#auth-form").hidden = true;
 } else {
-  const supabase = createClient(supabaseConfig.url, supabaseConfig.publishableKey);
+  const authErrorParams = new URLSearchParams(location.hash.slice(1));
+  const queryAuthErrors = new URLSearchParams(location.search);
+  const redirectError = authErrorParams.get("error_description") || queryAuthErrors.get("error_description");
+  if (redirectError) {
+    setStatus("Innloggingslenken kunne ikke brukes. Be om en ny lenke.");
+    const clean = new URL(location.href);
+    ["error","error_code","error_description"].forEach(key => clean.searchParams.delete(key));
+    clean.hash = "";
+    history.replaceState(null, "", clean);
+  }
+  const supabase = createClient(supabaseConfig.url, supabaseConfig.publishableKey, {
+    auth: { flowType: "implicit", detectSessionInUrl: true, persistSession: true, autoRefreshToken: true }
+  });
   let user = null, roomId = null, room = null, members = [], roles = [], requests = [], packages = [];
   let pendingPhone = "", pendingPhoneName = "";
   let channel = null, refreshTimer = null, refreshBusy = false, refreshAgain = false, gameTimer = null;
   let gpsWatch = null, gameMap = null, setupMap = null, ownMarker = null, setupLayers = null, gameLayers = null;
+  let gpsAttemptedRoom = null, gpsRetry = null;
   let otherMarkers = new Map(), gameOptions = { ...DEFAULT_OPTIONS }, mapTool = null, searchResults = [];
   let lastSetupZoneKey = "", lastGameZoneKey = "";
   let settingsDirty = false, lastPositionSentAt = 0, lastPositionFetchAt = 0, positionFetchBusy = false;
@@ -93,6 +107,8 @@ if (!configured) {
     refreshTimer = null;
     if (gameTimer) clearInterval(gameTimer);
     gameTimer = null;
+    if (gpsRetry) clearTimeout(gpsRetry);
+    gpsRetry = null; gpsAttemptedRoom = null;
     if (gpsWatch !== null && navigator.geolocation) navigator.geolocation.clearWatch(gpsWatch);
     gpsWatch = null;
     if (outsideTimer) clearTimeout(outsideTimer);
@@ -128,7 +144,7 @@ if (!configured) {
   };
   const ensureGameMap = () => {
     if (gameMap || !window.L) return;
-    gameMap = window.L.map("game-map", { zoomControl: true }).setView([59.197, 9.608], 15);
+    gameMap = window.L.map("game-map", { zoomControl: false }).setView([59.197, 9.608], 15);
     mapTiles(gameMap);
     gameLayers = window.L.layerGroup().addTo(gameMap);
     window.requestAnimationFrame(() => gameMap && gameMap.invalidateSize());
@@ -263,10 +279,11 @@ if (!configured) {
     const incoming = requests.find(request => request.target_id === user.id && request.status === "pending");
     $("#tag-confirm").hidden = !incoming;
     if (incoming) { const hunterName = members.find(member => member.user_id === incoming.hunter_id)?.display_name || "Jegeren"; $("#tag-confirm-text").textContent = hunterName + " sier at dere tok på hverandre. Stopp og bekreft bare hvis det stemmer."; }
-    if (room.phase === "finished") { $("#gps-status").textContent = "Runden er ferdig · Du gikk/løp ca. " + (distanceMeters/1000).toFixed(2) + " km · " + gpsWarnings + " GPS-varsler."; $("#gps-toggle").hidden = true; $("#request-tag").hidden = true; $("#tag-target-label").hidden = true; } else { $("#gps-toggle").hidden = false; if (startAt > now) $("#gps-status").textContent = "GPS-knappen blir tilgjengelig når nedtellingen er ferdig."; else if (gpsWatch === null) $("#gps-status").textContent = "GPS er av. Trykk Start GPS for å dele posisjonen din med spillet."; }
+    if (room.phase === "finished") { $("#gps-status").textContent = "Runden er ferdig · Du gikk/løp ca. " + (distanceMeters/1000).toFixed(2) + " km · " + gpsWarnings + " GPS-varsler."; $("#gps-toggle").hidden = true; $("#request-tag").hidden = true; $("#tag-target-label").hidden = true; } else { $("#gps-toggle").hidden = false; if (startAt > now) $("#gps-status").textContent = "GPS starter når nedtellingen er ferdig."; else if (gpsWatch === null) $("#gps-status").textContent = "GPS starter automatisk. Tillat posisjon når telefonen spør."; }
     if (room.phase === "live" && !gameTimer) gameTimer = setInterval(gameTick,1000);
     if (room.phase !== "live" && gameTimer) { clearInterval(gameTimer); gameTimer=null; stopGps(false); }
     syncPositions();
+    ensureLiveGps();
   };
   const queueRefresh = () => { if(refreshTimer)clearTimeout(refreshTimer); refreshTimer=setTimeout(()=>{refreshTimer=null;refreshRoom();},150); };
   const refreshRoom = async () => {
@@ -283,7 +300,7 @@ if (!configured) {
       for(const result of results)if(result.error)throw result.error;
       if(!results[0].data){unsubscribeRoom();setStatus("Lobbyen finnes ikke lenger.");return;}
       room=results[0].data;members=results[1].data||[];roles=results[2].data||[];requests=results[3].data||[];packages=results[4].data||[];
-      renderRoom(); if(room.phase===\"live\"||room.phase===\"finished\")renderGame(); setStatus("");
+      renderRoom(); if(room.phase==="live"||room.phase==="finished")renderGame(); setStatus("");
     }catch(error){showError(error,"Kunne ikke hente lobbyen. Sjekk internett og prøv igjen.");}finally{refreshBusy=false;if(refreshAgain){refreshAgain=false;queueRefresh();}}
   };
   const subscribeRoom = async id => {
@@ -295,13 +312,13 @@ if (!configured) {
       .on("postgres_changes",{event:"*",schema:"public",table:"funrun_tag_requests",filter:"room_id=eq."+id},queueRefresh)
       .on("postgres_changes",{event:"*",schema:"public",table:"funrun_positions",filter:"room_id=eq."+id},syncPositions)
       .on("postgres_changes",{event:"*",schema:"public",table:"funrun_packages",filter:"room_id=eq."+id},queueRefresh)
-      .subscribe(state=>{if(state===\"CHANNEL_ERROR\"||state===\"TIMED_OUT\")setStatus("Live-oppdateringen mistet nett. Sjekk forbindelsen.");});
+      .subscribe(state=>{if(state==="CHANNEL_ERROR"||state==="TIMED_OUT")setStatus("Live-oppdateringen mistet nett. Sjekk forbindelsen.");});
     setView("room");setStatus("Kobler til lobbyen …");await refreshRoom();
   };
   const createRoom = async () => { setStatus("Lager lobby …"); try{const data=await callRpc("funrun_create_room",{p_display_name:requestedName(),p_mode:"tag",p_duration_minutes:30,p_reveal_every_minutes:5,p_reveal_seconds:15});await subscribeRoom(data.room_id);}catch(error){showError(error,"Kunne ikke lage lobbyen.");} };
   const joinRoom = async () => { const code=$("#join-code").value.trim().toUpperCase(); if(!/^[A-F0-9]{8}$/.test(code)){setStatus("Lobbykoden skal være 8 bokstaver eller tall.");return;} setStatus("Blir med i lobbyen …"); try{const data=await callRpc("funrun_join_room",{p_code:code,p_display_name:requestedName()});await subscribeRoom(data.room_id);}catch(error){showError(error,"Fant ikke en åpen lobby med den koden.");} };
   const collectSettings = () => {
-    const selected=$("#reveal-every").value; const revealEvery=selected===\"custom\"?Number($(\"#custom-interval\").value):Number(selected);
+    const selected=$("#reveal-every").value; const revealEvery=selected==="custom"?Number($("#custom-interval").value):Number(selected);
     const minutes=Number($("#minutes").value), revealSeconds=Number($("#reveal-seconds").value); const headstart=$("#headstart-enabled").checked?Number($("#headstart-seconds").value):0;
     if(!Number.isInteger(minutes)||minutes<1||minutes>120)throw new Error("Runden må vare 1–120 hele minutter.");
     if(!Number.isInteger(revealEvery)||revealEvery<0||revealEvery>60)throw new Error("Kartintervallet må være 0–60 hele minutter.");
@@ -312,24 +329,65 @@ if (!configured) {
   };
   const persistSettings = async () => { const settings=collectSettings(); if(!settings.options.packagesEnabled)settings.options.pendingPackages=[]; const {error}=await supabase.rpc("funrun_save_full_setup",{p_room_id:roomId,p_mode:settings.mode,p_duration_minutes:settings.minutes,p_headstart_seconds:settings.headstart,p_reveal_every_minutes:settings.revealEvery,p_reveal_seconds:settings.revealSeconds,p_options:settings.options}); if(error)throw error; settingsDirty=false;gameOptions.pendingPackages=[];await refreshRoom(); };
   const saveSettings = async () => { if(!roomId||!isHost())return; try{await persistSettings();setStatus("Oppsettet er lagret.");}catch(error){showError(error,"Kunne ikke lagre oppsettet.");} };
-  const startRound = async () => { if(!roomId||!isHost())return; const button=$("#start-round");button.disabled=true;try{setStatus("Lagrer rundeoppsettet og starter …");await persistSettings();await callRpc("funrun_start_round",{p_room_id:roomId});await refreshRoom();setStatus("Runden har startet! Trykk Start GPS for å dele posisjonen din.");}catch(error){showError(error,"Kunne ikke starte runden.");}finally{if(room?.phase===\"lobby\")renderRoom();} };
+  const startRound = async () => { if(!roomId||!isHost())return; const button=$("#start-round");button.disabled=true;try{setStatus("Lagrer rundeoppsettet og starter …");await persistSettings();await callRpc("funrun_start_round",{p_room_id:roomId});await refreshRoom();setStatus("Runden har startet. GPS starter automatisk når runden begynner.");}catch(error){showError(error,"Kunne ikke starte runden.");}finally{if(room?.phase==="lobby")renderRoom();} };
   const haversine = (a,b) => { const rad=n=>n*Math.PI/180,R=6371000,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng); const value=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2; return R*2*Math.atan2(Math.sqrt(value),Math.sqrt(1-value)); };
   const insideZone = (point,polygon) => { if(!polygon||polygon.length<3)return true; let inside=false; for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){const a=polygon[i],b=polygon[j];const intersects=((a.lng>point.lng)!==(b.lng>point.lng))&&(point.lat<(b.lat-a.lat)*(point.lng-a.lng)/(b.lng-a.lng||1e-12)+a.lat);if(intersects)inside=!inside;}return inside; };
   const distanceToBoundary = (point,polygon) => { if(!polygon||polygon.length<2)return Infinity; const mLat=111320,mLng=111320*Math.cos(point.lat*Math.PI/180);let best=Infinity;for(let i=0;i<polygon.length;i++){const a=polygon[i],b=polygon[(i+1)%polygon.length],ax=(a.lng-point.lng)*mLng,ay=(a.lat-point.lat)*mLat,bx=(b.lng-point.lng)*mLng,by=(b.lat-point.lat)*mLat;const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));best=Math.min(best,Math.hypot(ax+t*dx,ay+t*dy));}return best; };
   const checkZone = point => { const polygon=room?.game_options?.zone||[];if(polygon.length<3)return;if(point.accuracy>100){if(outsideTimer){clearTimeout(outsideTimer);outsideTimer=null;}outside=false;$("#gps-status").classList.remove("alert");$("#gps-status").textContent="GPS-signalet er unøyaktig akkurat nå. Vent litt på bedre signal.";return;}const isInside=insideZone(point,polygon),near=!isInside||distanceToBoundary(point,polygon)<35;$("#gps-status").classList.toggle("alert",near);if(isInside){if(outsideTimer){clearTimeout(outsideTimer);outsideTimer=null;}outside=false;$("#gps-status").textContent=near?"Du nærmer deg grensen. Hold deg innenfor sonen.":"GPS aktiv. Du er innenfor spilleområdet.";return;}if(!outside)gpsWarnings++;$("#gps-status").textContent="Du er utenfor sonen. Gå inn igjen innen 10 sekunder.";if(!outsideTimer){outside=true;if(currentRole()!=="runner")return;outsideTimer=setTimeout(async()=>{outsideTimer=null;if(!outside||!currentPosition||insideZone(currentPosition,room?.game_options?.zone||[]))return;try{await callRpc("funrun_apply_zone_penalty",{p_room_id:roomId});$("#gps-status").textContent="Du var utenfor sonen i 10 sekunder. Regelen er brukt.";await refreshRoom();}catch(error){showError(error,"Kunne ikke bruke regelen for sonegrensen.");}},10000);} };
-  const checkNearbyItems = async point => { if(!room||room.phase!==\"live\")return;if(point.accuracy>60)return;if(room.game_options?.packagesEnabled){const pkg=packages.find(p=>!p.claimed_at&&haversine(point,{lat:p.lat,lng:p.lng})<=PACKAGE_RADIUS_METERS);if(pkg&&!packageClaimBusy.has(pkg.id)){packageClaimBusy.add(pkg.id);try{const result=await callRpc("funrun_claim_package",{p_room_id:roomId,p_package_id:pkg.id});$("#package-result").hidden=false;$("#package-result").textContent=result.level+": "+result.effect;await refreshRoom();}catch(error){if(!/ikke nær nok|not near/i.test(error.message||""))showError(error,"Kunne ikke åpne pakken.");}finally{packageClaimBusy.delete(pkg.id);}}} };
-  const gpsError = error => { if(gpsWatch!==null&&navigator.geolocation)navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;$("#gps-toggle").textContent="Start GPS";if(error?.code===1)$("#gps-status").textContent="Posisjonstilgang ble avslått. Tillat posisjon for denne nettsiden i nettleseren, og prøv igjen.";else if(error?.code===2)$("#gps-status").textContent="Telefonen finner ikke posisjonen nå. Slå på posisjonstjenester og gå ut med fri sikt.";else if(error?.code===3)$("#gps-status").textContent="GPS brukte for lang tid. Prøv igjen utendørs.";else $("#gps-status").textContent="GPS kunne ikke startes. Sjekk posisjonstilgangen i nettleseren."; };
+  const checkNearbyItems = async point => { if(!room||room.phase!=="live")return;if(point.accuracy>60)return;if(room.game_options?.packagesEnabled){const pkg=packages.find(p=>!p.claimed_at&&haversine(point,{lat:p.lat,lng:p.lng})<=PACKAGE_RADIUS_METERS);if(pkg&&!packageClaimBusy.has(pkg.id)){packageClaimBusy.add(pkg.id);try{const result=await callRpc("funrun_claim_package",{p_room_id:roomId,p_package_id:pkg.id});$("#package-result").hidden=false;$("#package-result").textContent=result.level+": "+result.effect;await refreshRoom();}catch(error){if(!/ikke nær nok|not near/i.test(error.message||""))showError(error,"Kunne ikke åpne pakken.");}finally{packageClaimBusy.delete(pkg.id);}}} };
+  const ensureLiveGps = () => {
+    if (!roomId || room?.phase !== "live" || currentRole() === "out" || !currentRole() || Date.parse(room.started_at || "") > Date.now()) return;
+    if (gpsWatch !== null || gpsAttemptedRoom === roomId) return;
+    gpsAttemptedRoom = roomId;
+    startGps();
+  };
+  const gpsError = error => { if(gpsWatch!==null&&navigator.geolocation)navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;$("#gps-toggle").textContent="Start GPS";if(error?.code!==1 && room?.phase==="live"){if(gpsRetry)clearTimeout(gpsRetry);gpsRetry=setTimeout(()=>{gpsRetry=null;gpsAttemptedRoom=null;ensureLiveGps();},8000);}if(error?.code===1)$("#gps-status").textContent="Posisjonstilgang ble avslått. Tillat posisjon for denne nettsiden i nettleseren, og prøv igjen.";else if(error?.code===2)$("#gps-status").textContent="Telefonen finner ikke posisjonen nå. Slå på posisjonstjenester og gå ut med fri sikt.";else if(error?.code===3)$("#gps-status").textContent="GPS brukte for lang tid. Prøv igjen utendørs.";else $("#gps-status").textContent="GPS kunne ikke startes. Sjekk posisjonstilgangen i nettleseren."; };
   const startGps = () => { if(!navigator.geolocation){$("#gps-status").textContent="Nettleseren støtter ikke GPS.";return;}if(!window.isSecureContext){$("#gps-status").textContent="GPS krever en sikker HTTPS-nettside.";return;}if(!roomId||room?.phase!=="live"||currentRole()==="out")return;if(Date.parse(room.started_at||"")>Date.now()){$("#gps-status").textContent="GPS blir tilgjengelig når nedtellingen er ferdig.";return;}$("#gps-status").textContent="Venter på GPS-tillatelse. Trykk Tillat når nettleseren spør.";$("#gps-toggle").textContent="Starter GPS …";try{gpsWatch=navigator.geolocation.watchPosition(async position=>{if(!roomId||room?.phase!=="live"||currentRole()==="out"){stopGps(false);return;}const point={lat:position.coords.latitude,lng:position.coords.longitude,accuracy:position.coords.accuracy};if(lastDistancePoint&&position.coords.accuracy<=100){const moved=haversine(lastDistancePoint,point);if(moved<120)distanceMeters+=moved;}if(position.coords.accuracy<=100)lastDistancePoint=point;currentPosition=point;ensureGameMap();if(gameMap){if(!ownMarker)ownMarker=window.L.circleMarker([point.lat,point.lng],{radius:9,color:"#fff",weight:3,fillColor:"#1685f8",fillOpacity:1}).bindTooltip("Du",{permanent:true,direction:"top"}).addTo(gameMap);else ownMarker.setLatLng([point.lat,point.lng]);if(!gameMap.getBounds().contains([point.lat,point.lng]))gameMap.setView([point.lat,point.lng],Math.max(gameMap.getZoom(),16));}$("#gps-toggle").textContent="Stopp GPS";checkZone(point);const now=Date.now();if(now-lastPositionSentAt>=5000){lastPositionSentAt=now;try{await callRpc("funrun_upsert_position",{p_room_id:roomId,p_lat:point.lat,p_lng:point.lng});if(point.accuracy<=60)await checkNearbyItems(point);}catch(error){showError(error,"GPS ble ikke delt. Kontroller at du er i den aktive lobbyen.");}}},gpsError,{enableHighAccuracy:true,maximumAge:1500,timeout:25000});}catch(error){gpsWatch=null;$("#gps-toggle").textContent="Start GPS";showError(error,"GPS kunne ikke startes i denne nettleseren.");} };
-  const gameTick = () => { if(!room||room.phase!=="live")return;const now=Date.now(),startAt=Date.parse(room.started_at||"");if(startAt>now){$("#timer").textContent=secondsText(Math.ceil((startAt-now)/1000));$("#game-status").textContent="Forsprang — gjem dere!";return;}const remaining=Math.max(0,Math.ceil((Date.parse(room.ends_at||"")-now)/1000));$("#timer").textContent=secondsText(remaining);$("#gps-toggle").disabled=currentRole()==="out"||startAt>now;if(currentRole()==="hunter")$("#game-status").textContent="Du er jeger.";else if(currentRole()==="out")$("#game-status").textContent="Du er ute.";else $("#game-status").textContent="Du er på flukt.";const shouldAdvance=isHost()&&(remaining<=0||(Number(room.reveal_every_minutes)>0&&Date.parse(room.next_reveal_at||"")<=now));if(shouldAdvance&&now-lastAdvanceAt>1400){lastAdvanceAt=now;callRpc("funrun_advance_round",{p_room_id:roomId}).then(refreshRoom).catch(error=>showError(error));}syncPositions(); };
+  const gameTick = () => { if(!room||room.phase!=="live")return;const now=Date.now(),startAt=Date.parse(room.started_at||"");if(startAt>now){$("#timer").textContent=secondsText(Math.ceil((startAt-now)/1000));$("#game-status").textContent="Forsprang — gjem dere!";return;}ensureLiveGps();const remaining=Math.max(0,Math.ceil((Date.parse(room.ends_at||"")-now)/1000));$("#timer").textContent=secondsText(remaining);$("#gps-toggle").disabled=currentRole()==="out"||startAt>now;if(currentRole()==="hunter")$("#game-status").textContent="Du er jeger.";else if(currentRole()==="out")$("#game-status").textContent="Du er ute.";else $("#game-status").textContent="Du er på flukt.";const shouldAdvance=isHost()&&(remaining<=0||(Number(room.reveal_every_minutes)>0&&Date.parse(room.next_reveal_at||"")<=now));if(shouldAdvance&&now-lastAdvanceAt>1400){lastAdvanceAt=now;callRpc("funrun_advance_round",{p_room_id:roomId}).then(refreshRoom).catch(error=>showError(error));}syncPositions(); };
   const searchPlaces = async () => { const query=$("#place-search").value.trim();if(query.length<2){$("#place-status").textContent="Skriv minst to bokstaver.";return;}$("#place-status").textContent="Søker i Norge …";try{const url="https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=no&limit=5&accept-language=no&q="+encodeURIComponent(query);const response=await fetch(url,{headers:{"Accept":"application/json"}});if(!response.ok)throw new Error("Stedssøket svarte ikke. Prøv igjen.");searchResults=await response.json();const holder=$("#place-results");holder.replaceChildren();searchResults.forEach((place,index)=>{const button=document.createElement("button");button.type="button";button.textContent=place.display_name;button.dataset.index=String(index);button.addEventListener("click",()=>{const selected=searchResults[index],center=[Number(selected.lat),Number(selected.lon)];ensureSetupMap();setupMap.setView(center,16);$("#place-search").value=selected.name||selected.display_name.split(",")[0];holder.replaceChildren();$("#place-status").textContent="Kartet er sentret på stedet.";});holder.append(button);});$("#place-status").textContent=searchResults.length?"Velg stedet du mente.":"Fant ingen steder i Norge med det navnet.";}catch(error){$("#place-status").textContent=error.message||"Stedssøket feilet.";} };
 
   $("#guest-form").addEventListener("submit",async event=>{event.preventDefault();const name=$("#guest-display-name").value.trim();if(name.length<2){setStatus("Skriv inn et navn på minst to tegn.");return;}const button=$("#guest-submit");button.disabled=true;setStatus("Lager gjestekonto …");try{const {error}=await supabase.auth.signInAnonymously({options:{data:{display_name:name.slice(0,24)}}});if(error)throw error;setStatus("");}catch(error){if(error?.status===429)setStatus("Mange prøver samtidig. Vent litt og prøv igjen.");else showError(error,"Kunne ikke starte som gjest.");}finally{button.disabled=false;}});
-  $("#auth-form").addEventListener("submit",async event=>{event.preventDefault();const email=$("#email").value.trim();const name=$("#display-name").value.trim();if(!email){setStatus("Skriv inn e-postadressen din.");return;}setStatus("Sender innloggingslenke …");try{const options={emailRedirectTo:location.origin+location.pathname,shouldCreateUser:true};if(name.length>=2)options.data={display_name:name.slice(0,24)};const {error}=await supabase.auth.signInWithOtp({email,options});if(error)throw error;setStatus("E-post sendt. Åpne den på telefonen og i nettleseren du bruker til FunRun. Trykk «Det er meg» for å logge inn.");}catch(error){showError(error,"Kunne ikke sende e-postlenken. Kontroller e-postadressen.");}});
-  const selectAuthMethod = method => {const emailSelected=method===\"email\";$(\"#auth-form\").hidden=!emailSelected;$(\"#phone-auth-panel\").hidden=emailSelected;$(\"#email-auth-tab\").classList.toggle(\"active\",emailSelected);$(\"#email-auth-tab\").setAttribute(\"aria-selected\",String(emailSelected));$(\"#phone-auth-tab\").classList.toggle(\"active\",!emailSelected);$(\"#phone-auth-tab\").setAttribute(\"aria-selected\",String(!emailSelected));setStatus(\"\");};
+  let emailSending = false, emailCooldownUntil = 0, emailCooldownTimer = null;
+  const emailButton = $("#auth-submit");
+  const authMessage = error => {
+    const message = String(error?.message || "");
+    if (error?.status === 429 || /rate.limit|too many|security purposes/i.test(message))
+      return "For mange forsøk. Vent litt før du ber om en ny lenke.";
+    if (/email.*(invalid|not valid)|invalid.*email/i.test(message)) return "Kontroller e-postadressen og prøv igjen.";
+    if (/fetch|network|failed to fetch/i.test(message)) return "Kunne ikke koble til innloggingen. Sjekk internett og prøv igjen.";
+    if (/disabled|not enabled|not allowed|unauthorized|invalid api key/i.test(message))
+      return "Innloggingen er ikke tilgjengelig akkurat nå. Kontakt den som driver FunRun.";
+    return message || "Kunne ikke sende innloggingslenken. Prøv igjen.";
+  };
+  const updateEmailButton = () => {
+    const seconds = Math.max(0, Math.ceil((emailCooldownUntil - Date.now()) / 1000));
+    emailButton.disabled = emailSending || seconds > 0;
+    emailButton.textContent = emailSending ? "Sender …" : seconds ? "Send ny lenke om " + seconds + " s" : "Send e-postlenke";
+    if (!seconds && emailCooldownTimer) { clearInterval(emailCooldownTimer); emailCooldownTimer = null; }
+  };
+  $("#auth-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    if (emailSending || Date.now() < emailCooldownUntil) return;
+    const email = $("#email").value.trim();
+    const name = $("#display-name").value.trim();
+    if (!email) { setStatus("Skriv inn e-postadressen din."); return; }
+    emailSending = true; updateEmailButton(); setStatus("Sender innloggingslenke …");
+    try {
+      const options = { emailRedirectTo: new URL("./live.html", location.href).href, shouldCreateUser: true };
+      if (name.length >= 2) options.data = { display_name: name.slice(0,24) };
+      const { error } = await supabase.auth.signInWithOtp({ email, options });
+      if (error) throw error;
+      emailCooldownUntil = Date.now() + 60000;
+      if (!emailCooldownTimer) emailCooldownTimer = setInterval(updateEmailButton, 1000);
+      setStatus("Lenken er sendt. Åpne den på telefonen du spiller på, og trykk «Det er meg» i e-posten. Sjekk søppelpost hvis den ikke kommer.");
+    } catch (error) { setStatus(authMessage(error)); }
+    finally { emailSending = false; updateEmailButton(); }
+  });
+  const selectAuthMethod = method => {const emailSelected=method==="email";$("#auth-form").hidden=!emailSelected;$("#phone-auth-panel").hidden=emailSelected;$("#email-auth-tab").classList.toggle("active",emailSelected);$("#email-auth-tab").setAttribute("aria-selected",String(emailSelected));$("#phone-auth-tab").classList.toggle("active",!emailSelected);$("#phone-auth-tab").setAttribute("aria-selected",String(!emailSelected));setStatus("");};
   $("#email-auth-tab").addEventListener("click",()=>selectAuthMethod("email"));
   $("#phone-auth-tab").addEventListener("click",()=>selectAuthMethod("phone"));
   $("#phone-form").addEventListener("submit",async event=>{event.preventDefault();const name=$("#phone-display-name").value.trim();if(name.length<2){setStatus("Skriv inn et visningsnavn på minst to tegn.");return;}try{pendingPhone=normalizePhoneNumber($("#phone-number").value);pendingPhoneName=name.slice(0,24);setStatus("Sender SMS-kode …");const {error}=await supabase.auth.signInWithOtp({phone:pendingPhone,options:{shouldCreateUser:true,data:{display_name:pendingPhoneName}}});if(error)throw error;$("#phone-sent-to").textContent="Skriv inn koden vi sendte til "+pendingPhone+".";$("#phone-form").hidden=true;$("#phone-verify-form").hidden=false;$("#phone-otp").value="";$("#phone-otp").focus();setStatus("SMS-koden er sendt.");}catch(error){showError(error,"Kunne ikke sende SMS-koden. Sjekk nummeret og prøv igjen.");}});
-  $("#phone-verify-form").addEventListener("submit",async event=>{event.preventDefault();const token=$("#phone-otp\").value.trim();if(!/^\d{6}$/.test(token)){setStatus("Koden skal være på 6 sifre.");return;}setStatus("Sjekker koden …");try{const {error}=await supabase.auth.verifyOtp({phone:pendingPhone,token,type:"sms"});if(error)throw error;const {data,error:nameError}=await supabase.auth.updateUser({data:{display_name:pendingPhoneName}});if(data?.user)user=data.user;pendingPhone="";pendingPhoneName="";if(nameError)setStatus("Du er logget inn, men visningsnavnet kunne ikke lagres.");else setStatus("");}catch(error){showError(error,"Koden stemmer ikke eller har gått ut. Be om en ny kode.");}});
+  $("#phone-verify-form").addEventListener("submit",async event=>{event.preventDefault();const token=$("#phone-otp").value.trim();if(!/^\d{6}$/.test(token)){setStatus("Koden skal være på 6 sifre.");return;}setStatus("Sjekker koden …");try{const {error}=await supabase.auth.verifyOtp({phone:pendingPhone,token,type:"sms"});if(error)throw error;const {data,error:nameError}=await supabase.auth.updateUser({data:{display_name:pendingPhoneName}});if(data?.user)user=data.user;pendingPhone="";pendingPhoneName="";if(nameError)setStatus("Du er logget inn, men visningsnavnet kunne ikke lagres.");else setStatus("");}catch(error){showError(error,"Koden stemmer ikke eller har gått ut. Be om en ny kode.");}});
   $("#change-phone").addEventListener("click",()=>{pendingPhone="";pendingPhoneName="";$("#phone-verify-form").hidden=true;$("#phone-form").hidden=false;$("#phone-number").focus();setStatus("");});
   $("#sign-out").addEventListener("click",async()=>{if(roomId){try{await callRpc("funrun_leave_room",{p_room_id:roomId});}catch(_){}}unsubscribeRoom();await supabase.auth.signOut();});
   $("#create-room").addEventListener("click",createRoom);$("#join-room").addEventListener("click",joinRoom);
@@ -341,17 +399,33 @@ if (!configured) {
   $("#mode").addEventListener("change",()=>{settingsDirty=true;renderMapSummary();});
   $("#packages-enabled").addEventListener("change",()=>{gameOptions.packagesEnabled=$("#packages-enabled").checked;settingsDirty=true;renderMapSummary();renderSetupMap();});
   ["minutes","headstart-seconds","custom-interval","reveal-seconds","position-display","position-precision","outside-rule"].forEach(id=>{const node=$("#"+id);if(!node)return;node.addEventListener("input",()=>{settingsDirty=true;renderMapSummary();});node.addEventListener("change",()=>{settingsDirty=true;renderMapSummary();});});
-  document.querySelectorAll("[data-map-tool]").forEach(button=>button.addEventListener("click",()=>{if(button.dataset.mapTool===\"package\"&&!$(\"#packages-enabled\").checked){setStatus(\"Slå på pakker i rundeoppsettet først.\");return;}setMapTool(button.dataset.mapTool);}));
-  $("#undo-map-point").addEventListener("click",()=>{if(mapTool===\"zone\")gameOptions.zone.pop();else if(mapTool===\"package\")gameOptions.pendingPackages.pop();settingsDirty=true;renderSetupMap();renderMapSummary();});
-  $("#clear-map-points").addEventListener("click",()=>{if(mapTool===\"zone\")gameOptions.zone=[];else if(mapTool===\"package\")gameOptions.pendingPackages=[];settingsDirty=true;renderSetupMap();renderMapSummary();});
-  $("#finish-map-edit").addEventListener("click",()=>{mapTool=null;document.querySelectorAll(\"[data-map-tool]\").forEach(button=>button.classList.remove(\"selected\"));$(\"#map-instructions\").textContent=\"Kartredigeringen er ferdig.\";});
-  $("#search-place").addEventListener("click",searchPlaces);$("#place-search").addEventListener("keydown",event=>{if(event.key===\"Enter\"){event.preventDefault();searchPlaces();}});
+  document.querySelectorAll("[data-map-tool]").forEach(button=>button.addEventListener("click",()=>{if(button.dataset.mapTool==="package"&&!$("#packages-enabled").checked){setStatus("Slå på pakker i rundeoppsettet først.");return;}setMapTool(button.dataset.mapTool);}));
+  $("#undo-map-point").addEventListener("click",()=>{if(mapTool==="zone")gameOptions.zone.pop();else if(mapTool==="package")gameOptions.pendingPackages.pop();settingsDirty=true;renderSetupMap();renderMapSummary();});
+  $("#clear-map-points").addEventListener("click",()=>{if(mapTool==="zone")gameOptions.zone=[];else if(mapTool==="package")gameOptions.pendingPackages=[];settingsDirty=true;renderSetupMap();renderMapSummary();});
+  $("#finish-map-edit").addEventListener("click",()=>{mapTool=null;document.querySelectorAll("[data-map-tool]").forEach(button=>button.classList.remove("selected"));$("#map-instructions").textContent="Kartredigeringen er ferdig.";});
+  $("#search-place").addEventListener("click",searchPlaces);$("#place-search").addEventListener("keydown",event=>{if(event.key==="Enter"){event.preventDefault();searchPlaces();}});
   $("#gps-toggle").addEventListener("click",()=>gpsWatch===null?startGps():stopGps());
-  $("#back-to-lobby").addEventListener("click",()=>{if(room?.phase===\"live\"){setStatus(\"Runden pågår. Bruk Forlat lobby bare hvis du vil slutte.\");return;}setView("room");});
-  $("#request-tag").addEventListener("click",async()=>{const targetId=$("#tag-target").value;if(!targetId||currentRole()!==\"hunter\")return;$("#request-tag\").disabled=true;try{await callRpc("funrun_request_tag",{p_room_id:roomId,p_target_id:targetId});$("#game-toast").hidden=false;$("#game-toast").textContent="Begge må stoppe. Venter på bekreftelse fra spilleren.";}catch(error){showError(error,"Kunne ikke sende beskjed.");}finally{$("#request-tag").disabled=false;}});
-  $("#tag-confirm-button").addEventListener("click",async()=>{const incoming=requests.find(request=>request.target_id===user?.id&&request.status===\"pending\");if(!incoming)return;$("#tag-confirm-button\").disabled=true;try{await callRpc("funrun_confirm_tag",{p_request_id:incoming.id});setStatus("Du bekreftet at du ble tatt.");await refreshRoom();}catch(error){showError(error,"Kunne ikke bekrefte.");}finally{$("#tag-confirm-button").disabled=false;}});
+  $("#back-to-lobby").addEventListener("click",()=>{if(room?.phase==="live"){setStatus("Runden pågår. Bruk Forlat lobby bare hvis du vil slutte.");return;}setView("room");});
+  $("#request-tag").addEventListener("click",async()=>{const targetId=$("#tag-target").value;if(!targetId||currentRole()!=="hunter")return;$("#request-tag").disabled=true;try{await callRpc("funrun_request_tag",{p_room_id:roomId,p_target_id:targetId});$("#game-toast").hidden=false;$("#game-toast").textContent="Begge må stoppe. Venter på bekreftelse fra spilleren.";}catch(error){showError(error,"Kunne ikke sende beskjed.");}finally{$("#request-tag").disabled=false;}});
+  $("#tag-confirm-button").addEventListener("click",async()=>{const incoming=requests.find(request=>request.target_id===user?.id&&request.status==="pending");if(!incoming)return;$("#tag-confirm-button").disabled=true;try{await callRpc("funrun_confirm_tag",{p_request_id:incoming.id});setStatus("Du bekreftet at du ble tatt.");await refreshRoom();}catch(error){showError(error,"Kunne ikke bekrefte.");}finally{$("#tag-confirm-button").disabled=false;}});
   $("#open-package").addEventListener("click",async()=>{if(currentPosition)await checkNearbyItems(currentPosition);});
   window.addEventListener("beforeunload",()=>{if(gpsWatch!==null&&navigator.geolocation)navigator.geolocation.clearWatch(gpsWatch);});
-  supabase.auth.onAuthStateChange((_event,session)=>{user=session?.user||null;if(user){authGate.hidden=true;appView.hidden=false;$("#signed-in-as").textContent=currentName();setView("home");setStatus("");}else{unsubscribeRoom();authGate.hidden=false;appView.hidden=true;}});
-  supabase.auth.getSession().then(({data,error})=>{if(error)setStatus("Kunne ikke hente innloggingen. Last inn siden på nytt.");if(data?.session?.user){user=data.session.user;authGate.hidden=true;appView.hidden=false;$("#signed-in-as").textContent=currentName();setView("home");}});
+  const applySession = session => {
+    const nextUser = session?.user || null;
+    const changed = user?.id !== nextUser?.id;
+    user = nextUser;
+    if (user) {
+      authGate.hidden = true; appView.hidden = false;
+      $("#signed-in-as").textContent = currentName();
+      if (changed) { setView("home"); setStatus(""); }
+    } else {
+      if (changed) unsubscribeRoom();
+      authGate.hidden = false; appView.hidden = true;
+    }
+  };
+  supabase.auth.onAuthStateChange((_event, session) => { applySession(session); });
+  supabase.auth.getSession().then(({data,error}) => {
+    if (error) setStatus("Kunne ikke hente innloggingen. Last inn siden på nytt.");
+    if (data?.session) applySession(data.session);
+  }).catch(() => setStatus("Kunne ikke hente innloggingen. Last inn siden på nytt."));
 }
