@@ -117,7 +117,7 @@ if (!configured) {
     roomId = null; room = null; members = []; roles = []; requests = []; packages = [];
     lastSetupZoneKey = ""; lastGameZoneKey = "";
     settingsDirty = false; currentPosition = null; lastDistancePoint = null; distanceMeters = 0; gpsWarnings = 0;
-    setView("home");
+    hideResults();setView("home");
   };
   const ensureSetupMap = () => {
     if (setupMap || !window.L) return;
@@ -213,7 +213,78 @@ if (!configured) {
     }));
     $("#start-round").textContent = members.length < 2 ? "Venter på minst én spiller til" : "Start runden";
   };
+
+  let resultsRoomId = null, resultsLoading = false;
+  const resultsPanel = () => {
+    let panel = $("#round-results");
+    if (panel) return panel;
+    panel = document.createElement("section");
+    panel.id = "round-results";
+    panel.hidden = true;
+    panel.setAttribute("aria-label","Resultater fra runden");
+    panel.innerHTML = '<div class="results-inner"><p class="results-kicker">FUNRUN · RUNDE FERDIG</p><h1 id="results-winner">Resultater</h1><div class="results-personal"><h2>Din statistikk</h2><div id="results-own"></div></div><h2>Poengtavle</h2><ol id="results-board"></ol><p class="results-note">Poeng: 100 per tatt spiller eller kontrollpunkt, 25 per pakke. Ved likt poeng er lengst distanse først.</p><p id="results-status" role="status"></p><button class="primary" id="results-lobby" type="button">Til lobby</button></div>';
+    const style = document.createElement("style");
+    style.textContent = `
+      #round-results[hidden]{display:none!important}
+      #round-results{position:fixed;inset:0;z-index:2000;overflow:auto;background:#14221b;color:#f4f7f3;padding:calc(22px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom));font-family:system-ui,sans-serif}
+      body.results-active #game-view{display:none!important}
+      .results-inner{max-width:620px;margin:auto}
+      .results-kicker{color:#8ce5ad;font-weight:800;letter-spacing:.12em;font-size:12px}
+      #results-winner{font-size:clamp(30px,8vw,48px);margin:8px 0 22px}
+      .results-personal,.results-row{background:#203128;border:1px solid #405448;border-radius:16px;padding:16px}
+      .results-personal h2{margin:0 0 10px;font-size:20px}
+      #results-own{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      .results-stat{background:#17251c;border-radius:10px;padding:10px;font-size:13px;color:#c8d7cd}
+      .results-stat strong{display:block;font-size:23px;color:#8ce5ad}
+      #results-board{list-style:none;padding:0;display:grid;gap:8px}
+      .results-row{display:flex;align-items:center;gap:12px;padding:12px}
+      .results-row .rank{color:#8ce5ad;font-size:20px;font-weight:800;min-width:32px}
+      .results-row .name{flex:1;overflow-wrap:anywhere}
+      .results-row .score{font-weight:800;color:#8ce5ad}
+      .results-row small{display:block;color:#bdcfc2;font-size:12px}
+      .results-note,#results-status{color:#bdcfc2;font-size:13px}
+      #results-lobby{width:100%;padding:14px;margin-top:8px}
+    `;
+    document.head.append(style); document.body.append(panel);
+    panel.querySelector("#results-lobby").addEventListener("click",async()=>{
+      if(!isHost()){panel.querySelector("#results-status").textContent="Vent til verten går tilbake til lobbyen.";return;}
+      const button=panel.querySelector("#results-lobby");button.disabled=true;
+      try{await callRpc("funrun_return_to_lobby",{p_room_id:roomId});await refreshRoom();}
+      catch(error){panel.querySelector("#results-status").textContent=error.message||"Kunne ikke åpne lobbyen.";}
+      finally{button.disabled=false;}
+    });
+    return panel;
+  };
+  const hideResults = () => {
+    const panel=$("#round-results");if(panel)panel.hidden=true;
+    document.body.classList.remove("results-active");resultsRoomId=null;
+  };
+  const showResults = async () => {
+    const panel=resultsPanel();panel.hidden=false;document.body.classList.add("results-active");
+    panel.querySelector("#results-winner").textContent=room.winner==="hunter"?"Jegerlaget vant!":room.winner==="runners"?"Flukterne vant!":"Runden er ferdig!";
+    panel.querySelector("#results-lobby").textContent=isHost()?"Til lobby":"Vent på verten";
+    panel.querySelector("#results-lobby").disabled=!isHost();
+    if(resultsRoomId===roomId||resultsLoading)return;
+    resultsLoading=true;const id=roomId;
+    panel.querySelector("#results-status").textContent="Henter resultater …";
+    try{
+      const rows=await callRpc("funrun_round_results",{p_room_id:id});
+      if(roomId!==id||room?.phase!=="finished")return;
+      const own=rows.find(row=>row.user_id===user.id);
+      const ownBox=panel.querySelector("#results-own");ownBox.replaceChildren();
+      const stats=[["Poeng",own?.points||0],["Distanse",(Number(own?.meters||0)/1000).toFixed(2)+" km"],["Tok andre",own?.tags||0],["Ble tatt",own?.caught||0],["Pakker",own?.packages||0],["Kontrollpunkter",own?.checkpoints||0]];
+      for(const [label,value] of stats){const item=document.createElement("div");item.className="results-stat";const strong=document.createElement("strong");strong.textContent=String(value);item.append(strong,document.createTextNode(label));ownBox.append(item);}
+      const board=panel.querySelector("#results-board");board.replaceChildren();
+      rows.forEach((row,index)=>{const li=document.createElement("li");li.className="results-row";const rank=document.createElement("span");rank.className="rank";rank.textContent=String(index+1)+".";
+        const name=document.createElement("span");name.className="name";name.textContent=row.display_name+(row.user_id===user.id?" (deg)":"");const detail=document.createElement("small");detail.textContent=(Number(row.meters)/1000).toFixed(2)+" km";name.append(detail);
+        const score=document.createElement("span");score.className="score";score.textContent=row.points+" p";li.append(rank,name,score);board.append(li);});
+      resultsRoomId=id;panel.querySelector("#results-status").textContent=isHost()?"":"Verten kan åpne lobbyen for neste runde.";
+    }catch(error){panel.querySelector("#results-status").textContent="Resultatene kunne ikke hentes. Databasen må ha supabase-results.sql. "+(error.message||"");}
+    finally{resultsLoading=false;}
+  };
+
   const renderRoom = () => {
+    if(room?.phase!=="finished")hideResults();
     if (!roomId || !room) return;
     $("#room-code").textContent = room.code;
     renderPlayers();
@@ -263,6 +334,7 @@ if (!configured) {
   const secondsText = value => Math.floor(value/60) + ":" + String(value%60).padStart(2,"0");
   const renderGame = () => {
     if (!room || !user) return;
+    if(room.phase==="finished"){if(gpsWatch!==null||currentPosition)stopGps(false);if(gameTimer){clearInterval(gameTimer);gameTimer=null;}showResults();return;}
     const role = currentRole(), now = Date.now(), startAt = Date.parse(room.started_at || "");
     if ((role === "out" || room.phase !== "live") && (gpsWatch !== null || currentPosition || ownMarker)) stopGps(false);
     setView("game"); renderGameMap();
