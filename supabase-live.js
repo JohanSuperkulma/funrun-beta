@@ -362,7 +362,7 @@ if (!configured) {
       #funrun-shop-panel button{padding:8px 11px;min-height:40px;border-radius:10px}
       #funrun-shop-panel .shop-actions button{flex:1;background:#8ce5ad;color:#102016;border:0;font-weight:800}
       #funrun-shop-panel button:disabled{opacity:.48}
-      #funrun-shop-panel select{width:55px;background:#17251c;color:white;border:1px solid #405448;border-radius:8px;padding:7px}
+      #funrun-shop-panel input[type=number]{width:55px;background:#17251c;color:white;border:1px solid #405448;border-radius:8px;padding:7px}
       #funrun-shop-panel .sale{color:#f2c94c;font-weight:800}
       #funrun-shop-panel .shop-badge{display:inline-block;background:#f2c94c;color:#28220d;border-radius:8px;padding:3px 7px;font-size:11px;font-weight:900;margin-bottom:6px}
       #funrun-shop-panel #shop-inventory{display:grid;gap:8px}
@@ -388,22 +388,20 @@ if (!configured) {
     if(sh)activeShopIndex=sh.index;
     shopPanel.querySelector("#shop-coins").textContent="🪙 "+shopState.coins+" koin";
     const stock=shopPanel.querySelector("#shop-stock");
-    const quantities=Object.fromEntries(Array.from(stock.querySelectorAll("select[data-item]")).map(el=>[el.dataset.item,el.value]));
+    const quantities=Object.fromEntries(Array.from(stock.querySelectorAll("[data-item]")).map(el=>[el.dataset.item,el.value]));
     stock.replaceChildren();
     if(!sh)stock.textContent="Varer kjøpes i en shop på kartet.";
     if(sh)for(const [key,label] of Object.entries(shopItems)){
-      const price=shopState.catalog[key],cost=sh.sale===key?Math.ceil(price/2):price,qty=Number(sh.stock[key]||0);
+      const price=shopState.catalog[key],cost=sh.sale===key?Math.ceil(price/2):price;
       const row=document.createElement("div");row.className="shop-row";
       const icon=document.createElement("div");icon.className="shop-icon";icon.textContent=shopIcons[key];row.append(icon);
       if(sh.sale===key){const badge=document.createElement("span");badge.className="shop-badge";badge.textContent="🔥 50 %";row.append(badge);}
       const title=document.createElement("strong");title.textContent=label;row.append(title);
-      const desc=document.createElement("p");desc.textContent=(sh.sale===key?"🔥 TILBUD · "+price+" → ":"")+cost+" koin · "+qty+" på lager";if(sh.sale===key)desc.className="sale";row.append(desc);
+      const desc=document.createElement("p");desc.textContent=(sh.sale===key?"🔥 TILBUD · "+price+" → ":"")+cost+" koin · Ubegrenset";if(sh.sale===key)desc.className="sale";row.append(desc);
       const actions=document.createElement("div");actions.className="shop-actions";
-      const select=document.createElement("select");select.setAttribute("aria-label","Antall "+label);select.dataset.item=key;
-      for(let n=1;n<=Math.min(5,qty);n++){const opt=document.createElement("option");opt.value=String(n);opt.textContent=String(n);select.append(opt);}
-      if(quantities[key]&&Number(quantities[key])<=qty)select.value=quantities[key];
-      const buy=document.createElement("button");buy.className="primary";buy.type="button";buy.textContent="Kjøp";buy.disabled=qty===0;
-      buy.addEventListener("click",async()=>{buy.disabled=true;try{shopState=await callRpc("funrun_shop_buy",{p_room_id:roomId,p_shop_index:sh.index,p_item:key,p_quantity:Number(select.value)});renderShopPanel();shopPanel.querySelector("#shop-message").textContent="Kjøpet er gjennomført.";}catch(e){shopPanel.querySelector("#shop-message").textContent=e.message||"Kunne ikke kjøpe varen.";buy.disabled=false;}});
+      const select=document.createElement("input");select.type="number";select.min="1";select.step="1";select.value=quantities[key]||"1";select.setAttribute("aria-label","Antall "+label);select.dataset.item=key;
+      const buy=document.createElement("button");buy.className="primary";buy.type="button";buy.textContent="Kjøp";buy.disabled=false;
+      buy.addEventListener("click",async()=>{const amount=Number(select.value);if(!Number.isSafeInteger(amount)||amount<1||amount>2147483647){shopPanel.querySelector("#shop-message").textContent="Skriv et positivt heltall.";return;}buy.disabled=true;try{shopState=await callRpc("funrun_shop_buy",{p_room_id:roomId,p_shop_index:sh.index,p_item:key,p_quantity:amount});renderShopPanel();shopPanel.querySelector("#shop-message").textContent="Kjøpet er gjennomført.";}catch(e){shopPanel.querySelector("#shop-message").textContent=e.message||"Kunne ikke kjøpe varen.";buy.disabled=false;}});
       actions.append(select,buy);row.append(actions);stock.append(row);
     }
     const inv=shopPanel.querySelector("#shop-inventory");inv.replaceChildren();
