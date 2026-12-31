@@ -1,8 +1,8 @@
-const CACHE_NAME = "funrun-pwa-v27";
+const CACHE_NAME = "funrun-pwa-v28";
 const PRECACHE = [
-  "./", "./index.html", "./live.html?v=27", "./supabase-live.js?v=27",
-  "./auth-form-state.js?v=27", "./satellite-maps.js?v=27", "./package-flow.js?v=27",
-  "./game-ui.js?v=27", "./supabase-config.js", "./manifest.webmanifest", "./offline.html",
+  "./", "./index.html", "./live.html?v=28", "./supabase-live.js?v=28",
+  "./auth-form-state.js?v=28", "./satellite-maps.js?v=28", "./package-flow.js?v=28",
+  "./game-ui.js?v=28", "./supabase-config.js", "./manifest.webmanifest", "./offline.html",
   "./apple-touch-icon.png", "./funrun-icon-192.png", "./funrun-icon-512.png"
 ];
 self.addEventListener("install", event => {
