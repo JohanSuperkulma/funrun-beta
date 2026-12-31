@@ -155,8 +155,8 @@ begin
  for p in select q.* from public.funrun_positions q join public.funrun_roles rr on rr.room_id=q.room_id and rr.user_id=q.user_id and rr.role='runner'
   where q.room_id=p_room_id and q.updated_at>now()-interval '20 seconds' loop
   allowed:=normal; exact_pos:=coalesce(r.game_options->>'positionPrecision','approx')='exact'; 
-  select item into disguise from private.funrun_item_effects where room_id=p_room_id and user_id=p.user_id and until_at>now() and not used
-   and item in ('decoy','camouflage','falsetrail','silent','undercover','mirror') order by created_at desc limit 1;
+  select z.item into disguise from private.funrun_item_effects z where z.room_id=p_room_id and z.user_id=p.user_id and z.until_at>now() and not z.used
+   and z.item in ('decoy','camouflage','falsetrail','silent','undercover','mirror') order by z.created_at desc limit 1;
   hidden:=false; la:=p.lat; ln:=p.lng;
   for x in select * from private.funrun_item_effects e where e.room_id=p_room_id and e.user_id=auth.uid() and e.until_at>now() and not e.used loop
    if (x.item in ('ping','radar') and p.user_id=nearest)
