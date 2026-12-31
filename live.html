@@ -203,15 +203,15 @@
 
 <script>
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=26").catch(() => {}));
+    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=27").catch(() => {}));
   }
 </script>
 <script id="leaflet-library" src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="./satellite-maps.js?v=26"></script>
-<script src="./package-flow.js?v=26"></script>
-<script src="./game-ui.js?v=26"></script>
+<script src="./satellite-maps.js?v=27"></script>
+<script src="./package-flow.js?v=27"></script>
+<script src="./game-ui.js?v=27"></script>
 <script type="module">
-  import("./supabase-live.js?v=26").catch(() => {
+  import("./supabase-live.js?v=27").catch(() => {
     document.getElementById("status").textContent = "Kunne ikke laste innloggingen. Sjekk internett og last siden på nytt.";
   });
 </script>
