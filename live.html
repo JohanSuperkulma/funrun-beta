@@ -125,6 +125,12 @@
     <section class="card" id="room-view" hidden>
       <div class="row"><div><div class="muted">Lobbykode</div><div class="code" id="room-code"></div></div><button id="copy-code" type="button" style="width:auto">Kopier kode</button></div>
       <h2>Spillere</h2><ul class="players" id="player-list"></ul>
+      <div id="team-lobby" class="subpanel" hidden>
+        <h2>Lag i runden</h2>
+        <p id="team-help" class="note"></p>
+        <div id="team-list"></div>
+        <p id="team-status" class="note" role="status"></p>
+      </div>
       <div id="host-controls">
         <div class="subpanel">
           <h2>Rundeoppsett</h2>
@@ -132,6 +138,8 @@
             <label>Spilltype<select id="mode"><option value="tag">Sisten</option><option value="catch">Catch — tatt spiller er ute</option><option value="infection">Infection — tatt spiller blir jeger</option></select></label>
             <label>Rundelengde<input id="minutes" type="number" min="1" max="120" step="1" value="30"></label>
           </div>
+          <label style="margin-top:10px">Lagfordeling<select id="team-mode"><option value="random">Tilfeldige lag</option><option value="manual">Velg lag selv</option></select></label>
+          <label id="hunter-count-wrap" style="margin-top:8px">Antall jegere ved tilfeldig trekking<input id="hunter-count" type="number" min="1" max="99" step="1" value="1"></label>
           <div class="switch" style="margin-top:10px"><input id="headstart-enabled" type="checkbox"><label for="headstart-enabled">Forsprang</label></div>
           <label id="headstart-wrap" style="margin-top:6px">Egendefinert nedtelling, sekunder<input id="headstart-seconds" type="number" min="1" max="3600" step="1" value="60"></label>
           <div class="grid2" style="margin-top:9px">
@@ -203,15 +211,15 @@
 
 <script>
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=28").catch(() => {}));
+    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=29").catch(() => {}));
   }
 </script>
 <script id="leaflet-library" src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="./satellite-maps.js?v=28"></script>
-<script src="./package-flow.js?v=28"></script>
-<script src="./game-ui.js?v=28"></script>
+<script src="./satellite-maps.js?v=29"></script>
+<script src="./package-flow.js?v=29"></script>
+<script src="./game-ui.js?v=29"></script>
 <script type="module">
-  import("./supabase-live.js?v=28").catch(() => {
+  import("./supabase-live.js?v=29").catch(() => {
     document.getElementById("status").textContent = "Kunne ikke laste innloggingen. Sjekk internett og last siden på nytt.";
   });
 </script>
