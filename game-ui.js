@@ -11,7 +11,7 @@
     #game-view #gps-toggle,#game-view #back-to-lobby{display:none!important}
     #game-view .game-bottom{padding-bottom:calc(12px + env(safe-area-inset-bottom))}
     #game-view #open-package{font-size:18px;min-height:54px;border-color:#b3ff4a;background:#b3ff4a;color:#102016;font-weight:850}
-    @media(max-width:520px){#game-info-card{width:min(230px,59vw);padding:9px 10px;font-size:12px}#game-info-card strong{font-size:16px}#locate-me{min-width:44px;min-height:44px}}
+    @media(max-width:520px){#game-info-card{width:calc(100vw - 170px);max-width:230px;padding:9px 10px;font-size:12px}#game-info-card strong{font-size:16px}#locate-me{min-width:44px;min-height:44px}}
   `;
   document.head.append(style);
 
