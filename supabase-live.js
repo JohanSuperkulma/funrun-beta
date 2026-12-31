@@ -328,6 +328,7 @@ if (!configured) {
     try { const { data, error } = await supabase.rpc("funrun_get_visible_positions", { p_room_id: roomId }); if (error) throw error; const active = new Set(); for (const point of data || []) { if (point.user_id === user.id || Date.now() - Date.parse(point.updated_at) > 20000) continue; active.add(point.user_id); addMarkerForPosition(point, options.positionDisplay); } otherMarkers.forEach((marker,id) => { if (!active.has(id)) { marker.remove(); otherMarkers.delete(id); } }); } catch (error) { showError(error, "Jegeren kunne ikke hente posisjonene."); } finally { positionFetchBusy = false; }
   };
 
+  const shopIcons={hide:"👻",reveal:"📍",shield:"🛡️",headstart:"⏳",mystery:"🎁"};
   const shopItems={hide:"Skjult posisjon",reveal:"GPS-avsløring",shield:"Skjold",headstart:"Skjult forsprang",mystery:"Mysteriepakke"};
   const shopDistance=(a,b)=>haversine(a,{lat:Number(b.lat),lng:Number(b.lng)});
   const drawShop=(point,layer)=>{
@@ -341,25 +342,39 @@ if (!configured) {
     const style=document.createElement("style");
     style.textContent=`
       #funrun-shop-button{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));left:12px;z-index:100;min-height:46px;background:#f2c94c;color:#182018;border:0;border-radius:12px;font-weight:800;padding:10px 16px}
-      #funrun-coins{position:fixed;bottom:calc(74px + env(safe-area-inset-bottom));left:12px;z-index:99;background:#17251c;color:#f2c94c;border-radius:12px;padding:6px 10px;font:800 14px system-ui}
+      #funrun-coins{position:fixed;top:calc(10px + env(safe-area-inset-top));left:70px;z-index:61;min-height:48px;display:flex;align-items:center;gap:7px;background:#111a15ed;color:#f2c94c;border:1px solid #f2c94c;border-radius:14px;padding:8px 12px;font:800 17px system-ui;box-shadow:0 4px 18px #0008;pointer-events:none}
+      @media(max-width:520px){#funrun-coins{left:64px;min-height:44px;padding:6px 9px;font-size:15px}}
       #funrun-coins[hidden]{display:none!important}
       #funrun-bag-button{position:fixed;bottom:calc(18px + env(safe-area-inset-bottom));right:12px;z-index:100;background:#203128;color:#fff;border:1px solid #8be1a8;border-radius:12px;padding:10px 14px;min-height:46px}
       #funrun-bag-button[hidden],#funrun-shop-button[hidden],#funrun-shop-panel[hidden]{display:none!important}
-      #funrun-shop-panel{position:fixed;inset:0;z-index:2100;overflow:auto;background:#14221b;color:#f4f7f3;padding:calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));font-family:system-ui,sans-serif}
+      #funrun-shop-panel{position:fixed;inset:0;z-index:2100;overflow:auto;background:radial-gradient(ellipse at top,#344531 0%,#14221b 52%);color:#f4f7f3;padding:calc(18px + env(safe-area-inset-top)) 16px calc(22px + env(safe-area-inset-bottom));font-family:system-ui,sans-serif}
       #funrun-shop-panel .shop-inner{max-width:540px;margin:auto}
-      #funrun-shop-panel .shop-row{background:#203128;border:1px solid #405448;border-radius:14px;padding:12px;margin:9px 0}
-      #funrun-shop-panel .shop-actions{display:flex;gap:8px;align-items:center;margin-top:8px}
-      #funrun-shop-panel button{padding:9px 12px;min-height:42px}
-      #funrun-shop-panel select{width:72px;background:#17251c;color:white;border:1px solid #405448;border-radius:8px;padding:8px}
+      #funrun-shop-panel .shop-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+      #funrun-shop-panel .shop-kicker{font-size:11px;letter-spacing:.15em;color:#f2c94c;font-weight:900;margin:0}
+      #funrun-shop-panel h1{font-size:clamp(32px,8vw,46px);margin:3px 0 10px}
+      #funrun-shop-panel #shop-coins{display:inline-block;color:#f2c94c;background:#252719;border:1px solid #79672c;border-radius:12px;padding:8px 12px;font-weight:850;margin:0 0 15px}
+      #funrun-shop-panel .shop-row{position:relative;background:#203128;border:1px solid #405448;border-radius:16px;padding:13px;min-width:0}
+      #funrun-shop-panel #shop-stock{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+      #funrun-shop-panel .shop-icon{font-size:32px;display:grid;place-items:center;background:#14221b;border:1px solid #405448;border-radius:12px;width:50px;height:50px;margin-bottom:9px}
+      #funrun-shop-panel .shop-row strong{display:block;font-size:16px;overflow-wrap:anywhere}
+      #funrun-shop-panel .shop-row p{font-size:13px;color:#c8d7cd;margin:5px 0}
+      #funrun-shop-panel .shop-actions{display:flex;gap:6px;align-items:center;margin-top:9px;flex-wrap:wrap}
+      #funrun-shop-panel button{padding:8px 11px;min-height:40px;border-radius:10px}
+      #funrun-shop-panel .shop-actions button{flex:1;background:#8ce5ad;color:#102016;border:0;font-weight:800}
+      #funrun-shop-panel button:disabled{opacity:.48}
+      #funrun-shop-panel select{width:55px;background:#17251c;color:white;border:1px solid #405448;border-radius:8px;padding:7px}
       #funrun-shop-panel .sale{color:#f2c94c;font-weight:800}
-    `;
+      #funrun-shop-panel .shop-badge{display:inline-block;background:#f2c94c;color:#28220d;border-radius:8px;padding:3px 7px;font-size:11px;font-weight:900;margin-bottom:6px}
+      #funrun-shop-panel #shop-inventory{display:grid;gap:8px}
+      #funrun-shop-panel #shop-close{background:#203128;color:#fff;border:1px solid #789381}
+        `;
     document.head.append(style);
     const coins=document.createElement("div");coins.id="funrun-coins";coins.hidden=true;coins.setAttribute("aria-label","Dine koin");document.body.append(coins);
     const bag=document.createElement("button");bag.id="funrun-bag-button";bag.type="button";bag.textContent="🎒 Sekk";bag.hidden=true;document.body.append(bag);
     bag.addEventListener("click",()=>{activeShopIndex=null;shopPanel.hidden=false;renderShopPanel();updateShop(true);});
     const btn=document.createElement("button");btn.id="funrun-shop-button";btn.type="button";btn.hidden=true;btn.textContent="🏪 Åpne shop";document.body.append(btn);
     shopPanel=document.createElement("section");shopPanel.id="funrun-shop-panel";shopPanel.hidden=true;shopPanel.setAttribute("aria-label","FunRun Shop");
-    shopPanel.innerHTML='<div class="shop-inner"><p class="sale">FUNRUN SHOP</p><h1>🏪 Shop</h1><p id="shop-coins"></p><div id="shop-stock"></div><h2>Sekken din</h2><div id="shop-inventory"></div><p id="shop-message" role="status"></p><button id="shop-close" type="button">Til kartet</button></div>';
+    shopPanel.innerHTML='<div class="shop-inner"><div class="shop-header"><div><p class="shop-kicker">FUNRUN</p><h1>🏪 Shop</h1></div><button id="shop-close" type="button">✕ Lukk</button></div><p id="shop-coins"></p><div id="shop-stock"></div><h2>🎒 Sekken din</h2><div id="shop-inventory"></div><p id="shop-message" role="status"></p></div>';
     document.body.append(shopPanel);
     btn.addEventListener("click",()=>{if(!currentPosition)return;activeShopIndex=nearbyShop()?.index??null;shopPanel.hidden=false;renderShopPanel();updateShop(true);});
     shopPanel.querySelector("#shop-close").addEventListener("click",closeShop);
@@ -372,16 +387,21 @@ if (!configured) {
     const sh=activeShopIndex===null?null:shopState.shops.find(p=>p.index===activeShopIndex);
     if(sh)activeShopIndex=sh.index;
     shopPanel.querySelector("#shop-coins").textContent="🪙 "+shopState.coins+" koin";
-    const stock=shopPanel.querySelector("#shop-stock");stock.replaceChildren();
+    const stock=shopPanel.querySelector("#shop-stock");
+    const quantities=Object.fromEntries(Array.from(stock.querySelectorAll("select[data-item]")).map(el=>[el.dataset.item,el.value]));
+    stock.replaceChildren();
     if(!sh)stock.textContent="Varer kjøpes i en shop på kartet.";
     if(sh)for(const [key,label] of Object.entries(shopItems)){
       const price=shopState.catalog[key],cost=sh.sale===key?Math.ceil(price/2):price,qty=Number(sh.stock[key]||0);
       const row=document.createElement("div");row.className="shop-row";
+      const icon=document.createElement("div");icon.className="shop-icon";icon.textContent=shopIcons[key];row.append(icon);
+      if(sh.sale===key){const badge=document.createElement("span");badge.className="shop-badge";badge.textContent="🔥 50 %";row.append(badge);}
       const title=document.createElement("strong");title.textContent=label;row.append(title);
       const desc=document.createElement("p");desc.textContent=(sh.sale===key?"🔥 TILBUD · "+price+" → ":"")+cost+" koin · "+qty+" på lager";if(sh.sale===key)desc.className="sale";row.append(desc);
       const actions=document.createElement("div");actions.className="shop-actions";
-      const select=document.createElement("select");select.setAttribute("aria-label","Antall "+label);
+      const select=document.createElement("select");select.setAttribute("aria-label","Antall "+label);select.dataset.item=key;
       for(let n=1;n<=Math.min(5,qty);n++){const opt=document.createElement("option");opt.value=String(n);opt.textContent=String(n);select.append(opt);}
+      if(quantities[key]&&Number(quantities[key])<=qty)select.value=quantities[key];
       const buy=document.createElement("button");buy.className="primary";buy.type="button";buy.textContent="Kjøp";buy.disabled=qty===0;
       buy.addEventListener("click",async()=>{buy.disabled=true;try{shopState=await callRpc("funrun_shop_buy",{p_room_id:roomId,p_shop_index:sh.index,p_item:key,p_quantity:Number(select.value)});renderShopPanel();shopPanel.querySelector("#shop-message").textContent="Kjøpet er gjennomført.";}catch(e){shopPanel.querySelector("#shop-message").textContent=e.message||"Kunne ikke kjøpe varen.";buy.disabled=false;}});
       actions.append(select,buy);row.append(actions);stock.append(row);
@@ -413,7 +433,7 @@ if (!configured) {
       const coins=$("#funrun-coins");if(coins){coins.hidden=false;coins.textContent="🪙 "+shopState.coins+" koin";}
       const bag=$("#funrun-bag-button");if(bag)bag.hidden=!Object.values(shopState.inventory||{}).some(n=>Number(n)>0);
       if(old!==JSON.stringify(shopState.shops||[]))renderGameMap();
-      if(shopPanel&&!shopPanel.hidden)renderShopPanel();
+      if(shopPanel&&!shopPanel.hidden&&old!==JSON.stringify(shopState.shops||[]))renderShopPanel();
     }catch(e){button.hidden=true;}
     finally{shopBusy=false;}
   };
