@@ -5,10 +5,10 @@ declare r public.funrun_rooms%rowtype;
 begin
  select * into r from public.funrun_rooms where id=p_room_id for update;
  if not found or r.phase<>'lobby' or not private.is_member(p_room_id) then raise exception 'Manuelt lagvalg er ikke aktivt.'; end if;
- update public.funrun_rooms set game_options=jsonb_set(coalesce(game_options,'{}'::jsonb),'{teamMode}','"manual"'::jsonb) where id=p_room_id;
  if auth.uid()<>r.host_id and auth.uid()<>p_user_id then raise exception 'Du kan bare velge ditt eget lag.'; end if;
  if not exists(select 1 from public.funrun_members where room_id=p_room_id and user_id=p_user_id) then raise exception 'Spilleren er ikke i lobbyen.'; end if;
  if p_role is null or p_role not in ('hunter','runner','none') then raise exception 'Ugyldig lag.'; end if;
+ update public.funrun_rooms set game_options=jsonb_set(coalesce(game_options,'{}'::jsonb),'{teamMode}','"manual"'::jsonb) where id=p_room_id;
  if p_role='none' then delete from private.funrun_team_choices where room_id=p_room_id and user_id=p_user_id;
  else insert into private.funrun_team_choices values(p_room_id,p_user_id,p_role)
  on conflict(room_id,user_id) do update set role=excluded.role; end if;
@@ -58,7 +58,7 @@ begin
       < least(10,greatest(1,coalesce((v_room.game_options->>'checkpointCount')::integer,3))) then
     raise exception 'Plasser alle kontrollpunktene før start.';
   end if;
-  v_mode:=coalesce(v_room.game_options->>'teamMode','manual');
+  v_mode:='manual';
   delete from public.funrun_roles where room_id=p_room_id;
   if v_mode='manual' then
     if (select count(*) from private.funrun_team_choices c join public.funrun_members m on m.room_id=c.room_id and m.user_id=c.user_id where c.room_id=p_room_id)<>v_count
