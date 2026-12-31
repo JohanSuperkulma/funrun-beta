@@ -90,3 +90,16 @@ $$;
 
 revoke all on function public.funrun_start_round(uuid) from public,anon;
 grant execute on function public.funrun_start_round(uuid) to authenticated;
+
+create or replace function public.funrun_enter_team_lobby(p_room_id uuid)
+returns void language plpgsql security definer set search_path=pg_catalog,public,private,pg_temp as $$
+declare r public.funrun_rooms%rowtype; initial_role text;
+begin
+ select * into r from public.funrun_rooms where id=p_room_id for update;
+ if not found or r.phase<>'lobby' or not private.is_member(p_room_id) then return; end if;
+ if exists(select 1 from private.funrun_team_choices where room_id=p_room_id and user_id=auth.uid()) then return; end if;
+ initial_role:=case when exists(select 1 from private.funrun_team_choices where room_id=p_room_id and role='hunter') then 'runner' else 'hunter' end;
+ insert into private.funrun_team_choices values(p_room_id,auth.uid(),initial_role) on conflict do nothing;
+end; $$;
+revoke all on function public.funrun_enter_team_lobby(uuid) from public,anon;
+grant execute on function public.funrun_enter_team_lobby(uuid) to authenticated;
