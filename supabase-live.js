@@ -391,7 +391,8 @@ if (!configured) {
     const quantities=Object.fromEntries(Array.from(stock.querySelectorAll("[data-item]")).map(el=>[el.dataset.item,el.value]));
     stock.replaceChildren();
     if(!sh)stock.textContent="Varer kjøpes i en shop på kartet.";
-    if(sh)for(const [key,label] of Object.entries(shopItems)){
+    if(sh&&!Object.keys(shopState.catalog||{}).length)stock.textContent="Shoppen har ingen varer akkurat nå.";
+    if(sh)for(const [key,label] of Object.entries(shopItems).filter(([key])=>Object.hasOwn(shopState.catalog||{},key))){
       const price=shopState.catalog[key],cost=sh.sale===key?Math.ceil(price/2):price;
       const row=document.createElement("div");row.className="shop-row";
       const icon=document.createElement("div");icon.className="shop-icon";icon.textContent=shopIcons[key];row.append(icon);
