@@ -117,7 +117,7 @@ if (!configured) {
     closeMaps();
     roomId = null; room = null; members = []; roles = []; requests = []; packages = [];
     lastSetupZoneKey = ""; lastGameZoneKey = "";
-    shopState=null;shopFetchAt=0;teamChoices=[];teamRenderKey="";teamPollAt=0;closeShop();
+    shopState=null;shopFetchAt=0;teamChoices=[];teamRenderKey="";teamPollAt=0;teamEntered=null;closeShop();
     settingsDirty = false; currentPosition = null; lastDistancePoint = null; distanceMeters = 0; gpsWarnings = 0;
     hideResults();setView("home");
   };
@@ -218,36 +218,54 @@ if (!configured) {
     $("#shop-enabled").checked = Boolean(options.shopEnabled);
     renderMapSummary();
   };
-  let teamChoices=[],teamRefreshBusy=false,teamPollAt=0,teamRenderKey="";
+  let teamChoices=[],teamRefreshBusy=false,teamPollAt=0,teamRenderKey="",teamEntered=null,teamActionBusy=false;
   const renderTeams=()=>{
-    const panel=$("#team-lobby");panel.hidden=room?.phase!=="lobby";if(panel.hidden)return;
-    const opts=room.game_options||{},mode=opts.teamMode||"random";
-    $("#team-help").textContent=mode==="manual"?"Velg laget ditt. Verten kan også fordele spillere.":"Lagene trekkes når verten starter runden. Antall jegere: "+(opts.hunterCount||1)+".";
-    const key=JSON.stringify([mode,members.map(m=>[m.user_id,m.display_name]),teamChoices,isHost(),opts.hunterCount]);
+    const panel=$("#team-lobby");panel.hidden=room?.phase!=="lobby";if(panel.hidden||!user)return;
+    const mine=teamChoices.find(c=>c.user_id===user.id)?.role;
+    const key=JSON.stringify([members.map(m=>[m.user_id,m.display_name]),teamChoices,isHost(),user.id]);
+    $("#team-random-controls").hidden=!isHost();
     if(key===teamRenderKey)return;teamRenderKey=key;
-    const list=$("#team-list");list.replaceChildren();
-    for(const m of members){
-      const row=document.createElement("div");row.className="row";row.style.cssText="padding:8px 0;border-bottom:1px solid #405448";
-      const name=document.createElement("span");name.textContent=m.display_name+(m.user_id===user.id?" · deg":"")+(m.user_id===room.host_id?" · vert":"");row.append(name);
-      if(mode==="manual"){
-        const selected=teamChoices.find(c=>c.user_id===m.user_id)?.role||"none";
-        if(isHost()||m.user_id===user.id){
-          const select=document.createElement("select");select.style.width="auto";select.setAttribute("aria-label","Lag for "+m.display_name);
-          for(const [value,label] of [["none","Velg lag"],["hunter","Jeger"],["runner","Gjemmer seg"]]){const opt=document.createElement("option");opt.value=value;opt.textContent=label;select.append(opt);}select.value=selected;
-          select.addEventListener("change",async()=>{select.disabled=true;try{await callRpc("funrun_choose_team",{p_room_id:roomId,p_user_id:m.user_id,p_role:select.value});await fetchTeams(true);}catch(e){$("#team-status").textContent=e.message||"Kunne ikke velge lag.";select.value=selected;}finally{select.disabled=false;}});row.append(select);
-        }else{const role=document.createElement("span");role.textContent=selected==="hunter"?"Jeger":selected==="runner"?"Gjemmer seg":"Har ikke valgt";row.append(role);}
+    for(const role of ["hunter","runner"]){
+      const list=$("#"+role+"-list"),group=members.filter(m=>teamChoices.some(c=>c.user_id===m.user_id&&c.role===role));
+      $("#"+role+"-total").textContent=group.length;list.replaceChildren();
+      if(!group.length){const empty=document.createElement("p");empty.className="note";empty.textContent="Ingen spillere";list.append(empty);}
+      for(const m of group){
+        const row=document.createElement("div");row.className="team-member";row.textContent=m.display_name+(m.user_id===user.id?" · deg":"")+(m.user_id===room.host_id?" · vert":"");
+        if(isHost()&&m.user_id!==user.id){const move=document.createElement("button");move.type="button";move.textContent="Flytt";move.style.cssText="display:block;width:100%;margin-top:5px;padding:4px";move.onclick=()=>chooseTeam(m.user_id,role==="hunter"?"runner":"hunter");row.append(move);}
+        list.append(row);
       }
-      list.append(row);
+      const button=$(role==="hunter"?"#join-hunters":"#join-runners");button.textContent=mine===role?"✓ Ditt lag":"Bli med";button.disabled=mine===role;button.classList.toggle("primary",mine===role);
     }
     const valid=teamChoices.length===members.length&&teamChoices.some(c=>c.role==="hunter")&&teamChoices.some(c=>c.role==="runner");
-    $("#team-status").textContent=mode==="manual"?(valid?"Alle har valgt lag.":"Alle må velge lag før start."):"Fordelingen er skjult til runden starter.";
+    $("#team-status").textContent=valid?"Begge lag har spillere.":"Velg minst én jeger og én som gjemmer seg.";
+    $("#team-help").textContent="Velg laget ditt med knappen under laget.";
+    if(!teamActionBusy)$("#start-round").disabled=!isHost()||members.length<2||!(gameOptions.zone?.length>=3)||!valid;
   };
   const fetchTeams=async(force=false)=>{
-    if(!roomId||room?.phase!=="lobby"||room.game_options?.teamMode!=="manual"||teamRefreshBusy||(!force&&Date.now()-teamPollAt<3000))return;
+    if(!roomId||room?.phase!=="lobby"||teamRefreshBusy||(!force&&Date.now()-teamPollAt<3000))return;
     const id=roomId;teamRefreshBusy=true;teamPollAt=Date.now();
-    try{const data=await callRpc("funrun_team_choices",{p_room_id:id});if(roomId===id){teamChoices=data||[];renderTeams();}}
-    catch(e){if(roomId===id)$("#team-status").textContent=e.message||"Kunne ikke hente lagene.";}
+    try{
+      if(teamEntered!==id){await callRpc("funrun_enter_team_lobby",{p_room_id:id});teamEntered=id;}
+      const data=await callRpc("funrun_team_choices",{p_room_id:id});if(roomId===id){teamChoices=data||[];renderTeams();}
+    }catch(e){if(roomId===id)$("#team-status").textContent=e.message||"Kunne ikke hente lagene.";}
     finally{teamRefreshBusy=false;}
+  };
+  const chooseTeam=async(id,role)=>{
+    if(!roomId||teamActionBusy)return;teamActionBusy=true;
+    try{await callRpc("funrun_choose_team",{p_room_id:roomId,p_user_id:id,p_role:role});teamRenderKey="";await fetchTeams(true);}
+    catch(e){$("#team-status").textContent=e.message||"Kunne ikke velge lag.";}
+    finally{teamActionBusy=false;renderTeams();}
+  };
+  $("#join-hunters").onclick=()=>chooseTeam(user.id,"hunter");
+  $("#join-runners").onclick=()=>chooseTeam(user.id,"runner");
+  $("#team-random").onclick=async()=>{
+    if(!roomId||!isHost()||teamActionBusy)return;
+    const count=Number($("#shuffle-count").value);
+    if(!Number.isInteger(count)||count<1||count>=members.length){$("#team-status").textContent="Velg minst én jeger og én som gjemmer seg.";return;}
+    teamActionBusy=true;$("#team-random").disabled=true;
+    try{await callRpc("funrun_shuffle_teams",{p_room_id:roomId,p_count:count});teamRenderKey="";await fetchTeams(true);}
+    catch(e){$("#team-status").textContent=e.message||"Kunne ikke trekke lag.";}
+    finally{teamActionBusy=false;$("#team-random").disabled=false;renderTeams();}
   };
   const renderPlayers = () => {
     $("#player-list").replaceChildren(...members.map(member => {
@@ -339,7 +357,7 @@ if (!configured) {
     else setView("room");
     if (room.phase === "lobby") { hydrateSettings(); ensureSetupMap(); renderSetupMap(); }
     const hasZone = gameOptions.zone?.length >= 3;
-    $("#start-round").disabled = !isHost() || members.length < 2 || !hasZone;
+    $("#start-round").disabled = !isHost() || members.length < 2 || !hasZone || !teamChoices.some(c=>c.role==="hunter") || !teamChoices.some(c=>c.role==="runner") || teamChoices.length!==members.length;
   };
   const positionOptions = () => room?.game_options || DEFAULT_OPTIONS;
   const addMarkerForPosition = (point, display) => {
@@ -574,24 +592,10 @@ if (!configured) {
     if(!Number.isInteger(revealEvery)||revealEvery<0||revealEvery>60)throw new Error("Kartintervallet må være 0–60 hele minutter.");
     if(!Number.isInteger(revealSeconds)||revealSeconds<1||revealSeconds>120)throw new Error("Posisjoner kan vises i 1–120 hele sekunder.");
     if($("#headstart-enabled").checked&&(!Number.isInteger(headstart)||headstart<1||headstart>3600))throw new Error("Nedtellingen må være 1–3600 hele sekunder.");
-    gameOptions={...gameOptions,teamMode:$("#team-mode").value,hunterCount:Number($("#hunter-count").value),shopEnabled:$("#shop-enabled").checked,shops:$("#shop-enabled").checked?(gameOptions.shops||[]):[],positionDisplay:$("#position-display").value,positionPrecision:$("#position-precision").value,outsideRule:$("#outside-rule").value,packagesEnabled:$("#packages-enabled").checked,pendingPackages:gameOptions.pendingPackages||packages.filter(p=>!p.claimed_at).map(p=>({lat:p.lat,lng:p.lng}))};
+    gameOptions={...gameOptions,teamMode:"manual",hunterCount:Number($("#shuffle-count").value)||1,shopEnabled:$("#shop-enabled").checked,shops:$("#shop-enabled").checked?(gameOptions.shops||[]):[],positionDisplay:$("#position-display").value,positionPrecision:$("#position-precision").value,outsideRule:$("#outside-rule").value,packagesEnabled:$("#packages-enabled").checked,pendingPackages:gameOptions.pendingPackages||packages.filter(p=>!p.claimed_at).map(p=>({lat:p.lat,lng:p.lng}))};
     return {mode:$("#mode").value,minutes,revealEvery,revealSeconds,headstart,options:gameOptions};
   };
   const persistSettings = async () => { const settings=collectSettings(); if(!settings.options.packagesEnabled)settings.options.pendingPackages=[]; const {error}=await supabase.rpc("funrun_save_full_setup",{p_room_id:roomId,p_mode:settings.mode,p_duration_minutes:settings.minutes,p_headstart_seconds:settings.headstart,p_reveal_every_minutes:settings.revealEvery,p_reveal_seconds:settings.revealSeconds,p_game_options:settings.options,p_packages:settings.options.pendingPackages||[]}); if(error)throw error; settingsDirty=false;gameOptions.pendingPackages=[];await refreshRoom(); };
-  let teamSettingBusy=false;
-  const saveTeamMode=async()=>{
-    if(!roomId||!isHost()||teamSettingBusy)return;
-    const mode=$("#team-mode").value,count=Number($("#hunter-count").value);
-    $("#hunter-count-wrap").hidden=mode!=="random";
-    if(!Number.isInteger(count)||count<1||count>99){$("#team-status").textContent="Velg 1–99 jegere.";return;}
-    teamSettingBusy=true;$("#team-mode").disabled=true;$("#hunter-count").disabled=true;
-    try{await callRpc("funrun_set_team_mode",{p_room_id:roomId,p_mode:mode,p_count:count});
-      gameOptions={...gameOptions,teamMode:mode,hunterCount:count};
-      if(room)room.game_options={...room.game_options,teamMode:mode,hunterCount:count};
-      teamChoices=[];teamRenderKey="";teamPollAt=0;renderTeams();await fetchTeams(true);
-    }catch(e){showError(e,"Kunne ikke lagre lagoppsettet.");$("#team-mode").value=room?.game_options?.teamMode||"random";}
-    finally{teamSettingBusy=false;$("#team-mode").disabled=false;$("#hunter-count").disabled=false;}
-  };
   const saveSettings = async () => { if(!roomId||!isHost())return; try{await persistSettings();setStatus("Oppsettet er lagret.");}catch(error){showError(error,"Kunne ikke lagre oppsettet.");} };
   const startRound = async () => { if(!roomId||!isHost())return; const button=$("#start-round");button.disabled=true;try{setStatus("Lagrer rundeoppsettet og starter …");await persistSettings();await callRpc("funrun_start_round",{p_room_id:roomId});await refreshRoom();setStatus("Runden har startet. GPS starter automatisk når runden begynner.");}catch(error){showError(error,"Kunne ikke starte runden.");}finally{if(room?.phase==="lobby")renderRoom();} };
   const haversine = (a,b) => { const rad=n=>n*Math.PI/180,R=6371000,dLat=rad(b.lat-a.lat),dLng=rad(b.lng-a.lng); const value=Math.sin(dLat/2)**2+Math.cos(rad(a.lat))*Math.cos(rad(b.lat))*Math.sin(dLng/2)**2; return R*2*Math.atan2(Math.sqrt(value),Math.sqrt(1-value)); };
@@ -667,7 +671,6 @@ if (!configured) {
   $("#leave-room").addEventListener("click",async()=>{if(roomId){try{await callRpc("funrun_leave_room",{p_room_id:roomId});}catch(error){showError(error);}}unsubscribeRoom();setStatus("");});
   $("#headstart-enabled").addEventListener("change",()=>{$("#headstart-wrap").hidden=!$("#headstart-enabled").checked;settingsDirty=true;});
   $("#reveal-every").addEventListener("change",()=>{$("#custom-interval-wrap").hidden=$("#reveal-every").value!=="custom";settingsDirty=true;});
-  $("#team-mode").addEventListener("change",saveTeamMode);$("#hunter-count").addEventListener("change",saveTeamMode);
   $("#mode").addEventListener("change",()=>{settingsDirty=true;renderMapSummary();});
   $("#shop-enabled").addEventListener("change",()=>{gameOptions.shopEnabled=$("#shop-enabled").checked;settingsDirty=true;renderSetupMap();});
   $("#packages-enabled").addEventListener("change",()=>{gameOptions.packagesEnabled=$("#packages-enabled").checked;settingsDirty=true;renderMapSummary();renderSetupMap();});
