@@ -63,7 +63,7 @@
     const button = document.querySelector("#open-package");
     if (!button) return;
     const packages = packagePoints.get("game-map") || [];
-    const nearby = Boolean(userPoint && packages.some(point => metersBetween(userPoint, point) <= 5));
+    const nearby = Boolean(document.body.dataset.funrunRole === "runner" && userPoint && packages.some(point => metersBetween(userPoint, point) <= 5));
     if (button.hidden !== !nearby) button.hidden = !nearby;
     if (nearby && button.textContent !== "Åpne pakke") button.textContent = "Åpne pakke";
   };
@@ -91,7 +91,7 @@
       await new Promise(resolve => setTimeout(resolve, 850));
       const outcome = String(payload.level || payload.outcome || "Fordel");
       const disadvantage = /ulempe|disadvantage/i.test(outcome);
-      resultTitle.textContent = disadvantage ? "ULEMPE" : "FORDEL";
+      resultTitle.textContent = outcome.includes("Super") ? "SUPER FORDEL" : outcome.includes("Ekstrem") ? (disadvantage ? "EKSTREM ULEMPE" : "EKSTREM FORDEL") : disadvantage ? "ULEMPE" : "FORDEL";
       resultTitle.className = "funrun-package-title " + (disadvantage ? "bad" : "good");
       resultEffect.textContent = payload.effect || "Pakken er åpnet!";
       overlay.querySelector("button").hidden = false;
@@ -168,7 +168,7 @@
       };
       return marker;
     };
-    new MutationObserver(refreshOpenButton).observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ["hidden"] });
+    new MutationObserver(refreshOpenButton).observe(document.documentElement, { attributes: true, subtree: true, attributeFilter: ["hidden","data-funrun-role"] });
   };
   waitForLeaflet();
 })();
