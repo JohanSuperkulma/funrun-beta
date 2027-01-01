@@ -32,6 +32,11 @@ if (!configured) {
   const supabase = createClient(supabaseConfig.url, supabaseConfig.publishableKey, {
     auth: { flowType: "implicit", detectSessionInUrl: true, persistSession: true, autoRefreshToken: true }
   });
+  const resumeKey = id => "funrun-active-room:" + id;
+  const rememberRoom = id => { try { if(user?.id && id) localStorage.setItem(resumeKey(user.id),id); } catch(_) {} };
+  const forgetRoom = () => { try { if(user?.id) localStorage.removeItem(resumeKey(user.id)); } catch(_) {} };
+  const rememberedRoom = () => { try { return user?.id ? localStorage.getItem(resumeKey(user.id)) : null; } catch(_) { return null; } };
+  let restoringRoom = false;
   let user = null, roomId = null, room = null, members = [], roles = [], requests = [], packages = [];
   let pendingPhone = "", pendingPhoneName = "";
   let channel = null, refreshTimer = null, refreshBusy = false, refreshAgain = false, gameTimer = null;
@@ -564,14 +569,14 @@ if (!configured) {
         supabase.from("funrun_packages").select("id,room_id,lat,lng,claimed_at,claimed_by,outcome").eq("room_id",roomId)
       ]);
       for(const result of results)if(result.error)throw result.error;
-      if(!results[0].data){unsubscribeRoom();setStatus("Lobbyen finnes ikke lenger.");return;}
+      if(!results[0].data){forgetRoom();unsubscribeRoom();setStatus("Lobbyen finnes ikke lenger.");return;}
       room=results[0].data;members=results[1].data||[];roles=results[2].data||[];requests=results[3].data||[];packages=results[4].data||[];
       renderRoom(); if(room.phase==="live"||room.phase==="finished")renderGame(); setStatus("");
     }catch(error){showError(error,"Kunne ikke hente lobbyen. Sjekk internett og prøv igjen.");}finally{refreshBusy=false;if(refreshAgain){refreshAgain=false;queueRefresh();}}
   };
   setInterval(()=>{if(room?.phase==="lobby")fetchTeams();},3500);
   const subscribeRoom = async id => {
-    unsubscribeRoom();roomId=id;
+    unsubscribeRoom();roomId=id;rememberRoom(id);
     channel=supabase.channel("funrun-room-"+id)
       .on("postgres_changes",{event:"*",schema:"public",table:"funrun_rooms",filter:"id=eq."+id},queueRefresh)
       .on("postgres_changes",{event:"*",schema:"public",table:"funrun_members",filter:"room_id=eq."+id},queueRefresh)
@@ -618,7 +623,7 @@ if (!configured) {
   };
   const gpsError = error => { if(gpsWatch!==null&&navigator.geolocation)navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null;$("#gps-toggle").textContent="Start GPS";if(error?.code!==1 && room?.phase==="live"){if(gpsRetry)clearTimeout(gpsRetry);gpsRetry=setTimeout(()=>{gpsRetry=null;gpsAttemptedRoom=null;ensureLiveGps();},8000);}if(error?.code===1)$("#gps-status").textContent="Posisjonstilgang ble avslått. Tillat posisjon for denne nettsiden i nettleseren, og prøv igjen.";else if(error?.code===2)$("#gps-status").textContent="Telefonen finner ikke posisjonen nå. Slå på posisjonstjenester og gå ut med fri sikt.";else if(error?.code===3)$("#gps-status").textContent="GPS brukte for lang tid. Prøv igjen utendørs.";else $("#gps-status").textContent="GPS kunne ikke startes. Sjekk posisjonstilgangen i nettleseren."; };
   const startGps = () => { if(!navigator.geolocation){$("#gps-status").textContent="Nettleseren støtter ikke GPS.";return;}if(!window.isSecureContext){$("#gps-status").textContent="GPS krever en sikker HTTPS-nettside.";return;}if(!roomId||room?.phase!=="live"||currentRole()==="out")return;if(Date.parse(room.started_at||"")>Date.now()){$("#gps-status").textContent="GPS blir tilgjengelig når nedtellingen er ferdig.";return;}$("#gps-status").textContent="Venter på GPS-tillatelse. Trykk Tillat når nettleseren spør.";$("#gps-toggle").textContent="Starter GPS …";try{gpsWatch=navigator.geolocation.watchPosition(async position=>{if(!roomId||room?.phase!=="live"||currentRole()==="out"){stopGps(false);return;}const point={lat:position.coords.latitude,lng:position.coords.longitude,accuracy:position.coords.accuracy};if(lastDistancePoint&&position.coords.accuracy<=100){const moved=haversine(lastDistancePoint,point);if(moved<120)distanceMeters+=moved;}if(position.coords.accuracy<=100)lastDistancePoint=point;currentPosition=point;ensureGameMap();if(gameMap){if(!ownMarker)ownMarker=window.L.circleMarker([point.lat,point.lng],{radius:9,color:"#fff",weight:3,fillColor:"#1685f8",fillOpacity:1}).bindTooltip("Du",{permanent:true,direction:"top"}).addTo(gameMap);else ownMarker.setLatLng([point.lat,point.lng]);if(!gameMap.getBounds().contains([point.lat,point.lng]))gameMap.setView([point.lat,point.lng],Math.max(gameMap.getZoom(),16));}$("#gps-toggle").textContent="Stopp GPS";checkZone(point);updateShop();const now=Date.now();if(now-lastPositionSentAt>=5000){lastPositionSentAt=now;try{await callRpc("funrun_upsert_position",{p_room_id:roomId,p_lat:point.lat,p_lng:point.lng});if(point.accuracy<=60){await checkNearbyItems(point);await checkFakePackages(point);}}catch(error){showError(error,"GPS ble ikke delt. Kontroller at du er i den aktive lobbyen.");}}},gpsError,{enableHighAccuracy:true,maximumAge:1500,timeout:25000});}catch(error){gpsWatch=null;$("#gps-toggle").textContent="Start GPS";showError(error,"GPS kunne ikke startes i denne nettleseren.");} };
-  const gameTick = () => { if(!room||room.phase!=="live")return;updateShop();const now=Date.now(),startAt=Date.parse(room.started_at||"");if(startAt>now){$("#timer").textContent=secondsText(Math.ceil((startAt-now)/1000));$("#game-status").textContent="Forsprang — gjem dere!";return;}ensureLiveGps();const remaining=Math.max(0,Math.ceil((Date.parse(room.ends_at||"")-now)/1000));$("#timer").textContent=secondsText(remaining);$("#gps-toggle").disabled=currentRole()==="out"||startAt>now;if(currentRole()==="hunter")$("#game-status").textContent="Du er jeger.";else if(currentRole()==="out")$("#game-status").textContent="Du er ute.";else $("#game-status").textContent="Du er på flukt.";const shouldAdvance=isHost()&&(remaining<=0||(Number(room.reveal_every_minutes)>0&&Date.parse(room.next_reveal_at||"")<=now));if(shouldAdvance&&now-lastAdvanceAt>1400){lastAdvanceAt=now;callRpc("funrun_advance_round",{p_room_id:roomId}).then(refreshRoom).catch(error=>showError(error));}syncPositions(); };
+  const gameTick = () => { if(!room||room.phase!=="live")return;updateShop();const now=Date.now(),startAt=Date.parse(room.started_at||"");if(startAt>now){$("#timer").textContent=secondsText(Math.ceil((startAt-now)/1000));$("#game-status").textContent="Forsprang — gjem dere!";return;}ensureLiveGps();const remaining=Math.max(0,Math.ceil((Date.parse(room.ends_at||"")-now)/1000));$("#timer").textContent=secondsText(remaining);$("#gps-toggle").disabled=currentRole()==="out"||startAt>now;if(currentRole()==="hunter")$("#game-status").textContent="Du er jeger.";else if(currentRole()==="out")$("#game-status").textContent="Du er ute.";else $("#game-status").textContent="Du er på flukt.";const shouldAdvance=remaining<=0||(Number(room.reveal_every_minutes)>0&&Date.parse(room.next_reveal_at||"")<=now);if(shouldAdvance&&now-lastAdvanceAt>1400){lastAdvanceAt=now;callRpc("funrun_advance_round",{p_room_id:roomId}).then(refreshRoom).catch(error=>showError(error));}syncPositions(); };
   const searchPlaces = async () => { const query=$("#place-search").value.trim();if(query.length<2){$("#place-status").textContent="Skriv minst to bokstaver.";return;}$("#place-status").textContent="Søker i Norge …";try{const url="https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=no&limit=5&accept-language=no&q="+encodeURIComponent(query);const response=await fetch(url,{headers:{"Accept":"application/json"}});if(!response.ok)throw new Error("Stedssøket svarte ikke. Prøv igjen.");searchResults=await response.json();const holder=$("#place-results");holder.replaceChildren();searchResults.forEach((place,index)=>{const button=document.createElement("button");button.type="button";button.textContent=place.display_name;button.dataset.index=String(index);button.addEventListener("click",()=>{const selected=searchResults[index],center=[Number(selected.lat),Number(selected.lon)];ensureSetupMap();setupMap.setView(center,16);$("#place-search").value=selected.name||selected.display_name.split(",")[0];holder.replaceChildren();$("#place-status").textContent="Kartet er sentret på stedet.";});holder.append(button);});$("#place-status").textContent=searchResults.length?"Velg stedet du mente.":"Fant ingen steder i Norge med det navnet.";}catch(error){$("#place-status").textContent=error.message||"Stedssøket feilet.";} };
 
   $("#guest-form").addEventListener("submit",async event=>{event.preventDefault();const name=$("#guest-display-name").value.trim();if(name.length<2){setStatus("Skriv inn et navn på minst to tegn.");return;}const button=$("#guest-submit");button.disabled=true;setStatus("Lager gjestekonto …");try{const {error}=await supabase.auth.signInAnonymously({options:{data:{display_name:name.slice(0,24)}}});if(error)throw error;setStatus("");}catch(error){if(error?.status===429)setStatus("Mange prøver samtidig. Vent litt og prøv igjen.");else showError(error,"Kunne ikke starte som gjest.");}finally{button.disabled=false;}});
@@ -664,11 +669,11 @@ if (!configured) {
   $("#phone-form").addEventListener("submit",async event=>{event.preventDefault();const name=$("#phone-display-name").value.trim();if(name.length<2){setStatus("Skriv inn et visningsnavn på minst to tegn.");return;}try{pendingPhone=normalizePhoneNumber($("#phone-number").value);pendingPhoneName=name.slice(0,24);setStatus("Sender SMS-kode …");const {error}=await supabase.auth.signInWithOtp({phone:pendingPhone,options:{shouldCreateUser:true,data:{display_name:pendingPhoneName}}});if(error)throw error;$("#phone-sent-to").textContent="Skriv inn koden vi sendte til "+pendingPhone+".";$("#phone-form").hidden=true;$("#phone-verify-form").hidden=false;$("#phone-otp").value="";$("#phone-otp").focus();setStatus("SMS-koden er sendt.");}catch(error){showError(error,"Kunne ikke sende SMS-koden. Sjekk nummeret og prøv igjen.");}});
   $("#phone-verify-form").addEventListener("submit",async event=>{event.preventDefault();const token=$("#phone-otp").value.trim();if(!/^\d{6}$/.test(token)){setStatus("Koden skal være på 6 sifre.");return;}setStatus("Sjekker koden …");try{const {error}=await supabase.auth.verifyOtp({phone:pendingPhone,token,type:"sms"});if(error)throw error;const {data,error:nameError}=await supabase.auth.updateUser({data:{display_name:pendingPhoneName}});if(data?.user)user=data.user;pendingPhone="";pendingPhoneName="";if(nameError)setStatus("Du er logget inn, men visningsnavnet kunne ikke lagres.");else setStatus("");}catch(error){showError(error,"Koden stemmer ikke eller har gått ut. Be om en ny kode.");}});
   $("#change-phone").addEventListener("click",()=>{pendingPhone="";pendingPhoneName="";$("#phone-verify-form").hidden=true;$("#phone-form").hidden=false;$("#phone-number").focus();setStatus("");});
-  $("#sign-out").addEventListener("click",async()=>{if(roomId){try{await callRpc("funrun_leave_room",{p_room_id:roomId});}catch(_){}}unsubscribeRoom();await supabase.auth.signOut();});
+  $("#sign-out").addEventListener("click",async()=>{forgetRoom();if(roomId){try{await callRpc("funrun_leave_room",{p_room_id:roomId});}catch(_){}}unsubscribeRoom();await supabase.auth.signOut();});
   $("#create-room").addEventListener("click",createRoom);$("#join-room").addEventListener("click",joinRoom);
   $("#copy-code").addEventListener("click",async()=>{try{await navigator.clipboard.writeText(room?.code||"");setStatus("Lobbykoden er kopiert.");}catch(_){setStatus("Del lobbykoden: "+(room?.code||""));}});
   $("#save-settings").addEventListener("click",saveSettings);$("#start-round").addEventListener("click",startRound);
-  $("#leave-room").addEventListener("click",async()=>{if(roomId){try{await callRpc("funrun_leave_room",{p_room_id:roomId});}catch(error){showError(error);}}unsubscribeRoom();setStatus("");});
+  $("#leave-room").addEventListener("click",async()=>{if(roomId){try{await callRpc("funrun_leave_room",{p_room_id:roomId});}catch(error){showError(error);return;}}forgetRoom();unsubscribeRoom();setStatus("");});
   $("#headstart-enabled").addEventListener("change",()=>{$("#headstart-wrap").hidden=!$("#headstart-enabled").checked;settingsDirty=true;});
   $("#reveal-every").addEventListener("change",()=>{$("#custom-interval-wrap").hidden=$("#reveal-every").value!=="custom";settingsDirty=true;});
   $("#mode").addEventListener("change",()=>{settingsDirty=true;renderMapSummary();});
@@ -686,6 +691,35 @@ if (!configured) {
   $("#tag-confirm-button").addEventListener("click",async()=>{const incoming=requests.find(request=>request.target_id===user?.id&&request.status==="pending");if(!incoming)return;$("#tag-confirm-button").disabled=true;try{await callRpc("funrun_confirm_tag",{p_request_id:incoming.id});setStatus("Du bekreftet at du ble tatt.");await refreshRoom();}catch(error){showError(error,"Kunne ikke bekrefte.");}finally{$("#tag-confirm-button").disabled=false;}});
   $("#open-package").addEventListener("click",async()=>{if(currentPosition)await checkNearbyItems(currentPosition);});
   window.addEventListener("beforeunload",()=>{if(gpsWatch!==null&&navigator.geolocation)navigator.geolocation.clearWatch(gpsWatch);});
+  const restoreActiveRoom = async () => {
+    const id=rememberedRoom();
+    if(!id||roomId||restoringRoom||!user||!/^[0-9a-f-]{36}$/i.test(id))return;
+    restoringRoom=true;
+    try{
+      const {data,error}=await supabase.from("funrun_rooms").select("id,phase").eq("id",id).maybeSingle();
+      if(error)throw error;
+      if(!data){forgetRoom();return;}
+      await subscribeRoom(id);
+    }catch(_){setStatus("Kunne ikke koble til runden. Prøver igjen når du er på nett. Lobbykoden er fortsatt lagret.");}
+    finally{restoringRoom=false;}
+  };
+  let wakingRoom=false;
+  const resumeRoom = async () => {
+    if(document.visibilityState!=="visible"||!user||wakingRoom)return;
+    if(!roomId){await restoreActiveRoom();return;}
+    wakingRoom=true;
+    try{
+      const id=roomId;
+      if(gpsWatch!==null && navigator.geolocation)navigator.geolocation.clearWatch(gpsWatch);
+      gpsWatch=null;gpsAttemptedRoom=null;lastDistancePoint=null;
+      if(gpsRetry)clearTimeout(gpsRetry);gpsRetry=null;
+      await subscribeRoom(id);
+      if(room?.phase==="live"){ensureLiveGps();gameTick();}
+    }finally{wakingRoom=false;}
+  };
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")resumeRoom();});
+  window.addEventListener("pageshow",()=>{if(document.visibilityState==="visible")resumeRoom();});
+  window.addEventListener("online",()=>resumeRoom());
   const applySession = session => {
     const nextUser = session?.user || null;
     const changed = user?.id !== nextUser?.id;
@@ -693,7 +727,7 @@ if (!configured) {
     if (user) {
       authGate.hidden = true; appView.hidden = false;
       $("#signed-in-as").textContent = currentName();
-      if (changed) { setView("home"); setStatus(""); }
+      if (changed) { setView("home"); setStatus(""); setTimeout(restoreActiveRoom,0); }
     } else {
       if (changed) unsubscribeRoom();
       authGate.hidden = false; appView.hidden = true;
