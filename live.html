@@ -195,7 +195,7 @@
               <li>For å ta noen må jegeren ta på spilleren i virkeligheten.</li>
               <li>Jegeren trykker «Jeg har tatt noen». Spilleren stopper og bekrefter.</li>
               <li>Hold dere innenfor sonen og unna trafikk og private områder.</li>
-              <li>GPS starter automatisk i runden når du har gitt posisjonstilgang.</li>
+              <li>GPS starter i runden når du har gitt posisjonstilgang. Du kan låse skjermen og komme tilbake til samme runde.</li>
               <li>Stopp leken hvis noen trenger hjelp eller pause.</li>
             </ol>
           </div>
@@ -227,15 +227,15 @@
 
 <script>
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=30").catch(() => {}));
+    window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=31").catch(() => {}));
   }
 </script>
 <script id="leaflet-library" src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-<script src="./satellite-maps.js?v=30"></script>
-<script src="./package-flow.js?v=30"></script>
-<script src="./game-ui.js?v=30"></script>
+<script src="./satellite-maps.js?v=31"></script>
+<script src="./package-flow.js?v=31"></script>
+<script src="./game-ui.js?v=31"></script>
 <script type="module">
-  import("./supabase-live.js?v=30").catch(() => {
+  import("./supabase-live.js?v=31").catch(() => {
     document.getElementById("status").textContent = "Kunne ikke laste innloggingen. Sjekk internett og last siden på nytt.";
   });
 </script>
