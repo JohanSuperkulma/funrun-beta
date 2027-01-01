@@ -87,6 +87,7 @@ if (!configured) {
     otherMarkers.clear();
   };
   const closeMaps = () => {
+    clearPackageHunters();
     clearRemoteMarkers();
     if (ownMarker) ownMarker.remove();
     ownMarker = null;
@@ -365,19 +366,34 @@ if (!configured) {
     $("#start-round").disabled = !isHost() || members.length < 2 || !hasZone || !teamChoices.some(c=>c.role==="hunter") || !teamChoices.some(c=>c.role==="runner") || teamChoices.length!==members.length;
   };
   const positionOptions = () => room?.game_options || DEFAULT_OPTIONS;
+  const packageHunterMarkers=new Map();
+  const clearPackageHunters=()=>{packageHunterMarkers.forEach(m=>m.remove());packageHunterMarkers.clear();};
+  const syncPackageHunters=async()=>{
+    if(currentRole()!=="runner"||!gameMap){clearPackageHunters();return;}
+    if(!shopState?.locks?.includes("hunter_view") && !(shopState?.packageEffects||[]).includes("hunter_view")){clearPackageHunters();return;}
+    try{
+      const {data,error}=await supabase.rpc("funrun_package_hunter_view",{p_room_id:roomId});if(error)throw error;
+      const active=new Set();
+      for(const p of data||[]){active.add(p.user_id);let m=packageHunterMarkers.get(p.user_id);
+        if(!m){m=window.L.circleMarker([p.lat,p.lng],{radius:10,color:"#fff",weight:3,fillColor:"#ef5555",fillOpacity:1}).bindTooltip("Jeger",{permanent:true,direction:"top"}).addTo(gameMap);packageHunterMarkers.set(p.user_id,m);}
+        else m.setLatLng([p.lat,p.lng]);
+      }
+      packageHunterMarkers.forEach((m,id)=>{if(!active.has(id)){m.remove();packageHunterMarkers.delete(id);}});
+    }catch(_){clearPackageHunters();}
+  };
   const addMarkerForPosition = (point, display) => {
     let lat = Number(point.lat), lng = Number(point.lng);
     const options = positionOptions();
-    if (options.positionPrecision !== "exact") { const grid = 0.0009; lat = Math.round(lat / grid) * grid; lng = Math.round(lng / grid) * grid; }
+    // The server applies the permitted position precision.
     const name = members.find(member => member.user_id === point.user_id)?.display_name || "Spiller";
     let marker = otherMarkers.get(point.user_id);
     if (!marker) { if (!gameMap) return; marker = window.L.circleMarker([lat,lng], { radius:10, color:"#fff", weight:2, fillColor:"#47c879", fillOpacity:.95 }).addTo(gameMap); otherMarkers.set(point.user_id, marker); }
     marker.setLatLng([lat,lng]);
-    if (display === "names") marker.bindTooltip(name, { permanent:true, direction:"top" }); else marker.unbindTooltip();
+    if (display === "names" || members.some(m=>m.user_id===point.user_id)) marker.bindTooltip(name, { permanent:true, direction:"top" }); else marker.unbindTooltip();
   };
   const syncPositions = async () => {
     const options = positionOptions();
-    const revealing = room?.phase === "live" && room.started_at && Date.parse(room.started_at) <= Date.now() && currentRole() === "hunter" && (Number(room.reveal_every_minutes) === 0 || Date.parse(room.reveal_until || "") > Date.now() || Date.parse(shopState?.reveal_until||"")>Date.now() || (shopState?.effects||[]).some(e=>Date.parse(e.until)>Date.now() && ["ping","track","lastseen","echo","scanner","heatmap","radar","gpsglimt","reveal","nuke"].includes(e.item)));
+    const revealing = room?.phase === "live" && room.started_at && Date.parse(room.started_at) <= Date.now() && currentRole() === "hunter";
     const areaStatus = $("#area-status");
     if (!revealing || !roomId) { areaStatus.hidden = true; clearRemoteMarkers(); return; }
     areaStatus.hidden = true;
@@ -388,8 +404,8 @@ if (!configured) {
 
   const shopCatalog={"proximity":{"key":"proximity","name":"Proximity Alarm","role":"hunter","price":100,"rarity":"Uvanlig","icon":"🔔","desc":"Varsler når en løper er innen 50 meter i 60 sekunder."},"lastseen":{"key":"lastseen","name":"Last Seen","role":"hunter","price":125,"rarity":"Sjelden","icon":"🕘","desc":"Viser sist registrerte omtrentlige posisjon for valgt løper."},"echo":{"key":"echo","name":"Echo","role":"hunter","price":125,"rarity":"Sjelden","icon":"🔊","desc":"To kartglimt med 5 sekunders mellomrom."},"scanner":{"key":"scanner","name":"Scanner","role":"hunter","price":175,"rarity":"Episk","icon":"🔍","desc":"Skanner 150 meter rundt deg i 15 sekunder."},"heatmap":{"key":"heatmap","name":"Heatmap","role":"hunter","price":175,"rarity":"Episk","icon":"🌡️","desc":"Viser hvilket kartområde som har flest løpere."},"radar":{"key":"radar","name":"Radar","role":"hunter","price":175,"rarity":"Episk","icon":"📡","desc":"Viser omtrent hvor nærmeste løper er."},"gpsglimt":{"key":"gpsglimt","name":"GPS-glimt","role":"hunter","price":250,"rarity":"Legendarisk","icon":"🛰️","desc":"Velg én løper og se posisjonen i 10 sekunder."},"nuke":{"key":"nuke","name":"Nuke","role":"hunter","price":250,"rarity":"Legendarisk","icon":"💥","desc":"Viser alle løperne i 15 sekunder."},"fakepackage":{"key":"fakepackage","name":"Falsk pakke","role":"hunter","price":125,"rarity":"Sjelden","icon":"📦","desc":"Plasser en falsk pakke på kartet. Du varsles når den åpnes."},"sixth":{"key":"sixth","name":"Sixth Sense","role":"runner","price":100,"rarity":"Uvanlig","icon":"🧠","desc":"Varsler når jegeren er innen 50 meter i 60 sekunder."},"gut":{"key":"gut","name":"Gut Feeling","role":"runner","price":100,"rarity":"Uvanlig","icon":"🧭","desc":"Viser retningen til nærmeste jeger."},"decoy":{"key":"decoy","name":"Decoy / Falsk prikk","role":"runner","price":125,"rarity":"Sjelden","icon":"🎯","desc":"Viser en forskjøvet prikk ved neste avsløring i 20 sekunder."},"undercover":{"key":"undercover","name":"Undercover","role":"runner","price":125,"rarity":"Sjelden","icon":"🥸","desc":"Skjuler navnet ditt ved avsløring i 30 sekunder."},"camouflage":{"key":"camouflage","name":"Camouflage","role":"runner","price":175,"rarity":"Episk","icon":"🌿","desc":"Gjør kartposisjonen din grovere i 30 sekunder."},"silent":{"key":"silent","name":"Silent","role":"runner","price":175,"rarity":"Episk","icon":"🤫","desc":"Skjuler deg fra avsløring i 30 sekunder."},"mirror":{"key":"mirror","name":"Mirror","role":"runner","price":250,"rarity":"Legendarisk","icon":"🪞","desc":"Viser en ekstra falsk prikk ved avsløring i 30 sekunder."},"mystery":{"key":"mystery","name":"Mysteriepakke","role":"both","price":80,"rarity":"Tilfeldig","icon":"🎁","desc":"Tilfeldig vare for rollen din. 20 % sjanse for ingenting."}};
   const legacyItems={hide:"Skjult posisjon",shield:"Skjold",headstart:"Skjult forsprang"};
-  const shopItems={...Object.fromEntries(Object.values(shopCatalog).map(x=>[x.key,x.name])),...legacyItems,...{"ping":"Ping","pulse":"Pulse","track":"Track","reveal":"Reveal","warning":"Varsler","falsetrail":"False Trail"}};
-  const shopIcons=Object.fromEntries(Object.values(shopCatalog).map(x=>[x.key,x.icon]));
+  const shopItems={extra_life:"Ekstra liv",...Object.fromEntries(Object.values(shopCatalog).map(x=>[x.key,x.name])),...legacyItems,...{"ping":"Ping","pulse":"Pulse","track":"Track","reveal":"Reveal","warning":"Varsler","falsetrail":"False Trail"}};
+  const shopIcons={...Object.fromEntries(Object.values(shopCatalog).map(x=>[x.key,x.icon])),extra_life:"❤️"};
   const shopDistance=(a,b)=>haversine(a,{lat:Number(b.lat),lng:Number(b.lng)});
   const drawShop=(point,layer)=>{
     if(!Number.isFinite(Number(point.lat))||!Number.isFinite(Number(point.lng)))return;
@@ -471,7 +487,9 @@ if (!configured) {
     for(const [key,label] of Object.entries(shopItems)){
       const n=Number(shopState.inventory[key]||0);if(!n)continue;any=true;
       const row=document.createElement("div");row.className="shop-row";row.textContent=(shopIcons[key]||"🎒")+" "+label+" × "+n+" ";
-      if(key==="shield")row.append(document.createTextNode("(brukes automatisk ved sonebrudd)"));
+      if(key==="extra_life")row.append(document.createTextNode("(brukes automatisk når du blir tatt)"));
+      else if(shopState.locks?.some(k=>["bag_lock","both_lock"].includes(k)))row.append(document.createTextNode("(sekken er låst)"));
+      else if(key==="shield")row.append(document.createTextNode("(brukes automatisk ved sonebrudd)"));
       else {
         const use=document.createElement("button");use.type="button";use.textContent="Bruk";
         let targetSelect=null;
@@ -493,10 +511,10 @@ if (!configured) {
   };
   let insightBusy=false,lastInsight="";
   const updateShop=async(force=false)=>{
-    if(room?.phase!=="live"||!room.game_options?.shopEnabled){const b=$("#funrun-shop-button");if(b)b.hidden=true;const bag=$("#funrun-bag-button");if(bag)bag.hidden=true;const coins=$("#funrun-coins");if(coins)coins.hidden=true;closeShop();return;}
+    if(room?.phase!=="live"||(!room.game_options?.shopEnabled&&!room.game_options?.packagesEnabled)){clearPackageHunters();const b=$("#funrun-shop-button");if(b)b.hidden=true;const bag=$("#funrun-bag-button");if(bag)bag.hidden=true;const coins=$("#funrun-coins");if(coins)coins.hidden=true;closeShop();return;}
     makeShopPanel();
     const button=$("#funrun-shop-button");
-    const near=nearbyShop();button.hidden=!near;
+    const near=room.game_options?.shopEnabled && nearbyShop();button.hidden=!near||shopState?.locks?.some(k=>["shop_lock","both_lock"].includes(k));
     const bag=$("#funrun-bag-button");if(bag)bag.hidden=!shopState||!Object.values(shopState.inventory||{}).some(n=>Number(n)>0);
     if(shopPanel&&!shopPanel.hidden&&activeShopIndex!==null&&!near)closeShop();
     if(shopBusy||(!force&&Date.now()-shopFetchAt<5000))return;
@@ -504,12 +522,13 @@ if (!configured) {
     try{
       const old=JSON.stringify([shopState?.shops||[],shopState?.fakepackages||[]]);
       shopState=await callRpc("funrun_shop_state",{p_room_id:roomId});
-      button.hidden=!nearbyShop();
+      await syncPackageHunters();
+      button.hidden=!room.game_options?.shopEnabled||!nearbyShop()||shopState.locks?.some(k=>["shop_lock","both_lock"].includes(k));
       const coins=$("#funrun-coins");if(coins){coins.hidden=false;coins.textContent="🪙 "+shopState.coins+" koin";}
       const bag=$("#funrun-bag-button");if(bag)bag.hidden=!Object.values(shopState.inventory||{}).some(n=>Number(n)>0);
       if(old!==JSON.stringify([shopState.shops||[],shopState.fakepackages||[]]))renderGameMap();
       if(shopPanel&&!shopPanel.hidden&&old!==JSON.stringify([shopState.shops||[],shopState.fakepackages||[]]))renderShopPanel();
-      if((shopState.effects||[]).length && !insightBusy){insightBusy=true;try{const messages=await callRpc("funrun_shop_insight",{p_room_id:roomId});const msg=(messages||[]).join(" · ");if(msg&&msg!==lastInsight){const toast=$("#game-toast");toast.hidden=false;toast.textContent=msg;}lastInsight=msg;}finally{insightBusy=false;}}
+      if(((shopState.effects||[]).length || room.game_options?.packagesEnabled) && !insightBusy){insightBusy=true;try{const messages=await callRpc("funrun_shop_insight",{p_room_id:roomId});const msg=(messages||[]).join(" · ");if(msg&&msg!==lastInsight){const toast=$("#game-toast");toast.hidden=false;toast.textContent=msg;}lastInsight=msg;}finally{insightBusy=false;}}
     }catch(e){button.hidden=true;}
     finally{shopBusy=false;}
   };
@@ -535,6 +554,7 @@ if (!configured) {
     if (!room || !user) return;
     if(room.phase==="finished"){if(gpsWatch!==null||currentPosition)stopGps(false);if(gameTimer){clearInterval(gameTimer);gameTimer=null;}closeShop();const b=$("#funrun-shop-button");if(b)b.hidden=true;const bag=$("#funrun-bag-button");if(bag)bag.hidden=true;const coins=$("#funrun-coins");if(coins)coins.hidden=true;showResults();return;}
     const role = currentRole(), now = Date.now(), startAt = Date.parse(room.started_at || "");
+    document.body.dataset.funrunRole=role||"";
     if ((role === "out" || room.phase !== "live") && (gpsWatch !== null || currentPosition || ownMarker)) stopGps(false);
     setView("game"); renderGameMap();
     let status = room.phase === "finished" ? (room.winner === "hunter" ? "Jegerlaget vant!" : room.winner === "runners" ? "Flukterne vant!" : "Runden er ferdig.") : role === "hunter" ? "Du er jeger." : role === "out" ? "Du er ute." : "Du er på flukt.";
@@ -546,7 +566,7 @@ if (!configured) {
     $("#tag-target-label").hidden = room.phase !== "live" || role !== "hunter";
     $("#request-tag").hidden = room.phase !== "live" || role !== "hunter";
     $("#gps-toggle").disabled = room.phase !== "live" || role === "out" || startAt > now;
-    $("#open-package").hidden = room.phase !== "live" || !currentPosition || !room.game_options?.packagesEnabled || !packages.some(p => !p.claimed_at && haversine(currentPosition,{lat:p.lat,lng:p.lng})<=PACKAGE_RADIUS_METERS);
+    $("#open-package").hidden = room.phase !== "live" || role !== "runner" || !currentPosition || !room.game_options?.packagesEnabled || !packages.some(p => !p.claimed_at && haversine(currentPosition,{lat:p.lat,lng:p.lng})<=PACKAGE_RADIUS_METERS);
     const incoming = requests.find(request => request.target_id === user.id && request.status === "pending");
     $("#tag-confirm").hidden = !incoming;
     if (incoming) { const hunterName = members.find(member => member.user_id === incoming.hunter_id)?.display_name || "Jegeren"; $("#tag-confirm-text").textContent = hunterName + " sier at dere tok på hverandre. Stopp og bekreft bare hvis det stemmer."; }
@@ -607,7 +627,7 @@ if (!configured) {
   const insideZone = (point,polygon) => { if(!polygon||polygon.length<3)return true; let inside=false; for(let i=0,j=polygon.length-1;i<polygon.length;j=i++){const a=polygon[i],b=polygon[j];const intersects=((a.lng>point.lng)!==(b.lng>point.lng))&&(point.lat<(b.lat-a.lat)*(point.lng-a.lng)/(b.lng-a.lng||1e-12)+a.lat);if(intersects)inside=!inside;}return inside; };
   const distanceToBoundary = (point,polygon) => { if(!polygon||polygon.length<2)return Infinity; const mLat=111320,mLng=111320*Math.cos(point.lat*Math.PI/180);let best=Infinity;for(let i=0;i<polygon.length;i++){const a=polygon[i],b=polygon[(i+1)%polygon.length],ax=(a.lng-point.lng)*mLng,ay=(a.lat-point.lat)*mLat,bx=(b.lng-point.lng)*mLng,by=(b.lat-point.lat)*mLat;const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));best=Math.min(best,Math.hypot(ax+t*dx,ay+t*dy));}return best; };
   const checkZone = point => { const polygon=room?.game_options?.zone||[];if(polygon.length<3)return;if(point.accuracy>100){if(outsideTimer){clearTimeout(outsideTimer);outsideTimer=null;}outside=false;$("#gps-status").classList.remove("alert");$("#gps-status").textContent="GPS-signalet er unøyaktig akkurat nå. Vent litt på bedre signal.";return;}const isInside=insideZone(point,polygon),near=!isInside||distanceToBoundary(point,polygon)<35;$("#gps-status").classList.toggle("alert",near);if(isInside){if(outsideTimer){clearTimeout(outsideTimer);outsideTimer=null;}outside=false;$("#gps-status").textContent=near?"Du nærmer deg grensen. Hold deg innenfor sonen.":"GPS aktiv. Du er innenfor spilleområdet.";return;}if(!outside)gpsWarnings++;$("#gps-status").textContent="Du er utenfor sonen. Gå inn igjen innen 10 sekunder.";if(!outsideTimer){outside=true;if(currentRole()!=="runner")return;outsideTimer=setTimeout(async()=>{outsideTimer=null;if(!outside||!currentPosition||insideZone(currentPosition,room?.game_options?.zone||[]))return;try{const penalty=await callRpc("funrun_apply_zone_penalty",{p_room_id:roomId});$("#gps-status").textContent=penalty==="shield"?"Skjoldet beskyttet deg mot sonebruddet.":"Du var utenfor sonen i 10 sekunder. Regelen er brukt.";await refreshRoom();}catch(error){showError(error,"Kunne ikke bruke regelen for sonegrensen.");}},10000);} };
-  const checkNearbyItems = async point => { if(!room||room.phase!=="live")return;if(point.accuracy>60)return;if(room.game_options?.packagesEnabled){const pkg=packages.find(p=>!p.claimed_at&&haversine(point,{lat:p.lat,lng:p.lng})<=PACKAGE_RADIUS_METERS);if(pkg&&!packageClaimBusy.has(pkg.id)){packageClaimBusy.add(pkg.id);try{const result=await callRpc("funrun_claim_package",{p_room_id:roomId,p_package_id:pkg.id});$("#package-result").hidden=false;$("#package-result").textContent=result.level+": "+result.effect;await refreshRoom();}catch(error){if(!/ikke nær nok|not near/i.test(error.message||""))showError(error,"Kunne ikke åpne pakken.");}finally{packageClaimBusy.delete(pkg.id);}}} };
+  const checkNearbyItems = async point => { if(!room||room.phase!=="live"||currentRole()!=="runner")return;if(point.accuracy>60)return;if(room.game_options?.packagesEnabled){const pkg=packages.find(p=>!p.claimed_at&&haversine(point,{lat:p.lat,lng:p.lng})<=PACKAGE_RADIUS_METERS);if(pkg&&!packageClaimBusy.has(pkg.id)){packageClaimBusy.add(pkg.id);try{const result=await callRpc("funrun_claim_package",{p_room_id:roomId,p_package_id:pkg.id});$("#package-result").hidden=false;$("#package-result").textContent=result.level+": "+result.effect;shopFetchAt=0;await updateShop(true);await refreshRoom();}catch(error){if(!/ikke nær nok|not near/i.test(error.message||""))showError(error,"Kunne ikke åpne pakken.");}finally{packageClaimBusy.delete(pkg.id);}}} };
   const checkFakePackages=async point=>{
     if(currentRole()!=="runner"||point.accuracy>60)return;
     const pkg=(shopState?.fakepackages||[]).find(p=>haversine(point,p)<=PACKAGE_RADIUS_METERS);
